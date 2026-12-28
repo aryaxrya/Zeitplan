@@ -26,28 +26,33 @@
  * boleh crash karenanya.
  */
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { AgendaItem, TaskItem } from '../types';
 import { agendaReminderMinutes } from '../types';
+import { parseLanguage, translate } from './i18n';
+import type { Language } from './i18n';
+import { addDaysKey, parseKey, todayKey } from './dates';
+import { holidayText, holidaysInRange } from './holidays';
 
 /** Frasa waktu untuk isi notifikasi agenda dari offset menit. */
-function reminderPhrase(minutes: number): string {
+function reminderPhrase(minutes: number, language: Language): string {
   switch (minutes) {
     case 0:
-      return 'dimulai sekarang';
+      return translate(language, 'notif.startsNow');
     case 5:
-      return 'dimulai 5 menit lagi';
+      return translate(language, 'notif.startsIn5Minutes');
     case 10:
-      return 'dimulai 10 menit lagi';
+      return translate(language, 'notif.startsIn10Minutes');
     case 30:
-      return 'dimulai 30 menit lagi';
+      return translate(language, 'notif.startsIn30Minutes');
     case 60:
-      return 'dimulai 1 jam lagi';
+      return translate(language, 'notif.startsIn1Hour');
     case 24 * 60:
-      return 'dimulai 1 hari lagi';
+      return translate(language, 'notif.startsIn1Day');
     case 7 * 24 * 60:
-      return 'dimulai 1 minggu lagi';
+      return translate(language, 'notif.startsIn1Week');
     default:
-      return `dimulai ${minutes} menit lagi`;
+      return translate(language, 'notif.startsInMinutes', { minutes });
   }
 }
 
@@ -93,6 +98,17 @@ function loadNotifications(): NotificationsModule | null {
   return modCache;
 }
 
+export async function getNotificationPermission(): Promise<NotifPermission> {
+  const N = loadNotifications();
+  if (!N) return 'unavailable';
+  try {
+    const res = await N.getPermissionsAsync();
+    return res.status === 'granted' ? 'granted' : 'denied';
+  } catch {
+    return 'unavailable';
+  }
+}
+
 export async function requestNotificationPermission(): Promise<NotifPermission> {
   const N = loadNotifications();
   if (!N) return 'unavailable';
@@ -108,32 +124,48 @@ export async function requestNotificationPermission(): Promise<NotifPermission> 
  * Pasang handler + channel Android sekali saat startup (App.tsx).
  * Aman dipanggil berulang; bila modul tidak ada, diam saja.
  */
-let setupDone = false;
-export function setupNotifications(): void {
-  if (setupDone) return;
-  setupDone = true;
+let handlerSetupDone = false;
+let channelLanguage: Language | null = null;
+export function setupNotifications(language?: Language): void {
   const N = loadNotifications();
   if (!N) return;
-  try {
-    N.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowAlert: true,
-        shouldPlaySound: true,
-        shouldSetBadge: false,
-        shouldShowBanner: true,
-        shouldShowList: true,
-      }),
-    });
-  } catch {
-    // Abaikan — notifikasi tetap bisa dijadwalkan.
+  if (!handlerSetupDone) {
+    handlerSetupDone = true;
+    try {
+      N.setNotificationHandler({
+        handleNotification: async () => ({
+          shouldShowAlert: true,
+          shouldPlaySound: true,
+          shouldSetBadge: false,
+          shouldShowBanner: true,
+          shouldShowList: true,
+        }),
+      });
+    } catch {
+      // Abaikan — notifikasi tetap bisa dijadwalkan.
+    }
   }
   if (Platform.OS === 'android') {
-    N.setNotificationChannelAsync('default', {
-      name: 'Pengingat Zeitplan',
-      importance: 4,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#1951fc',
-    }).catch(() => undefined);
+    // Nama channel mengikuti bahasa aktif. Pemanggilan awal sebelum
+    // provider bahasa siap membaca AsyncStorage; pemanggilan berikutnya
+    // dengan bahasa berbeda memperbarui nama channel yang sama.
+    const createChannel = (lang: Language) => {
+      if (channelLanguage === lang) return;
+      channelLanguage = lang;
+      void N.setNotificationChannelAsync('default', {
+        name: translate(lang, 'notif.channelName'),
+        importance: 4,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#1951fc',
+      }).catch(() => undefined);
+    };
+    if (language) {
+      createChannel(language);
+    } else if (channelLanguage === null) {
+      AsyncStorage.getItem('@zeitplan/language')
+        .then((raw) => createChannel(parseLanguage(raw)))
+        .catch(() => createChannel('id'));
+    }
   }
 }
 
@@ -165,14 +197,23 @@ function nextWeeklyOccurrence(day: number, start: string): Date | null {
 }
 
 /**
- * Jadwalkan ulang SEMUA pengingat agenda & tugas dari data saat ini:
- * batalkan jadwal lama, lalu jadwalkan yang baru. Diam saja bila izin
- * belum diberikan atau modul tidak ada. Waktu yang sudah lewat tidak
- * dijadwalkan.
+ * Jadwalkan ulang SEMUA pengingat agenda, tugas, dan ucapan hari
+ * penting dari data saat ini: batalkan jadwal lama, lalu jadwalkan
+ * yang baru. Diam saja bila izin belum diberikan atau modul tidak
+ * ada. Waktu yang sudah lewat tidak dijadwalkan.
+ *
+ * Ucapan hari penting (v2.1.8) WAJIB ikut dijadwalkan di sini karena
+ * fungsi ini membatalkan SEMUA notifikasi terjadwal setiap kali
+ * berjalan — kalau tidak, ucapan akan terhapus oleh reschedule
+ * agenda/tugas berikutnya. Ucapan dijadwalkan pukul 07.00 waktu
+ * setempat pada harinya, cakupan ±370 hari ke depan, judul+isi
+ * mengikuti bahasa terpilih saat penjadwalan (Shell memicu
+ * reschedule ulang saat bahasa berubah).
  */
-export async function rescheduleAllNotifications(
+async function rescheduleAllNotificationsNow(
   agenda: AgendaItem[],
   tasks: TaskItem[],
+  language: Language = 'id',
 ): Promise<void> {
   const N = loadNotifications();
   if (!N) return;
@@ -181,11 +222,16 @@ export async function rescheduleAllNotifications(
     if (perm.status !== 'granted') return;
     await N.cancelAllScheduledNotificationsAsync();
     const now = Date.now();
-    const schedule = async (date: Date, title: string, body: string) => {
+    const schedule = async (
+      date: Date,
+      title: string,
+      body: string,
+      data?: Record<string, string>,
+    ) => {
       if (date.getTime() <= now) return;
       try {
         await N.scheduleNotificationAsync({
-          content: { title, body },
+          content: { title, body, data },
           trigger: { type: 'date', date },
         });
       } catch {
@@ -201,11 +247,17 @@ export async function rescheduleAllNotifications(
       // pengaturan pengingat agenda itu; 'off' = tidak dijadwalkan.
       const offsetMinutes = agendaReminderMinutes(a.reminder);
       if (offsetMinutes === null) continue;
-      const noteSuffix = a.note?.trim() ? ` Pesan: ${a.note.trim()}` : '';
+      const noteSuffix = a.note?.trim()
+        ? translate(language, 'notif.agendaNote', { note: a.note.trim() })
+        : '';
       await schedule(
         new Date(startDate.getTime() - offsetMinutes * 60 * 1000),
-        'Pengingat agenda',
-        `"${a.title}" ${reminderPhrase(offsetMinutes)} (${a.start}).${noteSuffix}`,
+        translate(language, 'notif.agendaTitle'),
+        translate(language, 'notif.agendaBody', {
+          title: a.title,
+          phrase: reminderPhrase(offsetMinutes, language),
+          time: a.start,
+        }) + noteSuffix,
       );
     }
     for (const t of tasks) {
@@ -216,13 +268,31 @@ export async function rescheduleAllNotifications(
       const hMinus1 = new Date(deadline);
       hMinus1.setDate(hMinus1.getDate() - 1);
       hMinus1.setHours(19, 0, 0, 0);
-      await schedule(hMinus1, 'Pengingat tugas', `Besok deadline "${t.title}" (${t.time}).`);
+      await schedule(
+        hMinus1,
+        translate(language, 'notif.taskTitle'),
+        translate(language, 'notif.taskTomorrow', { title: t.title, time: t.time }),
+      );
       // 1 jam sebelum deadline
       await schedule(
         new Date(deadline.getTime() - 60 * 60 * 1000),
-        'Pengingat tugas',
-        `Deadline "${t.title}" 1 jam lagi (${t.time}).`,
+        translate(language, 'notif.taskTitle'),
+        translate(language, 'notif.taskOneHour', { title: t.title, time: t.time }),
       );
+    }
+    // Ucapan hari penting pukul 07.00 pada harinya, ±370 hari ke
+    // depan (v2.1.8). Yang jam 07.00-nya sudah lewat tidak
+    // dijadwalkan (dijaga oleh `schedule` di atas).
+    const today = todayKey();
+    for (const occ of holidaysInRange(today, addDaysKey(today, 370))) {
+      const when = parseKey(occ.dateKey);
+      when.setHours(7, 0, 0, 0);
+      const text = holidayText(occ, language);
+      await schedule(when, text.greeting, text.message, {
+        kind: 'holiday',
+        holidayId: occ.def.id,
+        date: occ.dateKey,
+      });
     }
   } catch {
     // Penjadwalan gagal — aplikasi tetap jalan tanpa notifikasi.
@@ -230,11 +300,55 @@ export async function rescheduleAllNotifications(
 }
 
 /**
+ * Semua operasi yang membatalkan/menjadwalkan notifikasi berjalan
+ * SERIAL lewat antrean ini. Tanpa antrean, dua reschedule yang
+ * tumpang tindih (mis. data + bahasa berubah berdekatan) bisa saling
+ * membatalkan jadwal yang baru dibuat operasi lain.
+ */
+let notificationQueue: Promise<void> = Promise.resolve();
+
+function enqueueNotificationOperation(operation: () => Promise<void>): Promise<void> {
+  const run = notificationQueue.then(operation, operation);
+  notificationQueue = run.catch(() => undefined);
+  return run;
+}
+
+export function rescheduleAllNotifications(
+  agenda: AgendaItem[],
+  tasks: TaskItem[],
+  language: Language = 'id',
+): Promise<void> {
+  return enqueueNotificationOperation(() =>
+    rescheduleAllNotificationsNow(agenda, tasks, language),
+  );
+}
+
+/**
+ * Batalkan semua notifikasi terjadwal, misalnya saat logout supaya
+ * pengingat akun lama tidak muncul setelah akun ditutup. Ikut antrean
+ * serial yang sama, jadi pembatalan tidak balapan dengan reschedule.
+ */
+export function cancelAllNotifications(): Promise<void> {
+  return enqueueNotificationOperation(async () => {
+    const N = loadNotifications();
+    if (!N) return;
+    try {
+      await N.cancelAllScheduledNotificationsAsync();
+    } catch {
+      // Abaikan — logout tetap harus berhasil.
+    }
+  });
+}
+
+/**
  * Notifikasi pembaruan aplikasi (langsung, bukan terjadwal). Dipanggil
  * dari "Periksa pembaruan" di Tentang bila ada versi lebih baru dan
  * toggle notifikasi pembaruan menyala. Diam saja bila izin belum ada.
  */
-export async function notifyUpdateAvailable(latestVersion: string): Promise<void> {
+export async function notifyUpdateAvailable(
+  latestVersion: string,
+  language: Language = 'id',
+): Promise<void> {
   const N = loadNotifications();
   if (!N) return;
   try {
@@ -242,8 +356,8 @@ export async function notifyUpdateAvailable(latestVersion: string): Promise<void
     if (perm.status !== 'granted') return;
     await N.scheduleNotificationAsync({
       content: {
-        title: 'Pembaruan Zeitplan tersedia',
-        body: `Zeitplan v${latestVersion} sudah tersedia. Buka Tentang Zeitplan untuk memperbarui.`,
+        title: translate(language, 'notif.updateTitle'),
+        body: translate(language, 'notif.updateBody', { version: latestVersion }),
         data: { kind: 'update', version: latestVersion },
       },
       trigger: null,
