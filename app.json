@@ -2,12 +2,17 @@
   "expo": {
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#2668E8",
+        "backgroundColor": "#C9DEFF",
         "foregroundImage": "./assets/adaptive-icon.png"
       },
+      "blockedPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
       "package": "id.my.zeitplan.app",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 8
+      "versionCode": 9
     },
     "extra": {
       "eas": {
@@ -46,8 +51,8 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/icon.png",
-          "color": "#2668E8"
+          "icon": "./assets/notification-icon.png",
+          "color": "#2B6BFF"
         }
       ],
       "./plugins/with-zeitplan-widget/withZeitplanWidget"
@@ -55,12 +60,12 @@
     "scheme": "zeitplan",
     "slug": "zeitplan",
     "splash": {
-      "backgroundColor": "#2668E8",
+      "backgroundColor": "#EAF3FE",
       "image": "./assets/splash.png",
       "resizeMode": "contain"
     },
     "userInterfaceStyle": "light",
-    "version": "2.1.7",
+    "version": "2.1.8",
     "web": {
       "bundler": "metro",
       "favicon": "./assets/favicon.png",
