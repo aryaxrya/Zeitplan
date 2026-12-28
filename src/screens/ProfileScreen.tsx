@@ -305,7 +305,6 @@ export default function ProfileScreen({
               : t('auth.loggedInWithGoogle')
             : t('auth.guestMode')}
         </Text>
-        <Text style={[styles.tagline, { color: theme.muted }]}>{t('profile.photoHint')}</Text>
       </Card>
 
       <View style={styles.statsRow}>
