@@ -4,6 +4,8 @@ import {
   Alert,
   Animated,
   BackHandler,
+  Dimensions,
+  Easing,
   Linking,
   PanResponder,
   StyleSheet,
@@ -11,6 +13,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
   requestNotificationPermission,
@@ -21,16 +24,16 @@ import { refreshWidgetData } from './src/lib/widgetData';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { decodeSharedLink } from './src/lib/shareCodec';
 import { useFonts } from 'expo-font';
-import {
-  PlusJakartaSans_400Regular,
-  PlusJakartaSans_500Medium,
-  PlusJakartaSans_600SemiBold,
-  PlusJakartaSans_700Bold,
-} from '@expo-google-fonts/plus-jakarta-sans';
+import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
+import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
+import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
+import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
+import { Inter_800ExtraBold } from '@expo-google-fonts/inter/800ExtraBold';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ZeitplanProvider, useTheme, useZeitplan } from './src/lib/store';
-import { BLUE_LIGHT, FONT } from './src/lib/theme';
+import { ZeitplanProvider, useLanguage, useTheme, useZeitplan } from './src/lib/store';
+import type { TranslationKey } from './src/lib/i18n';
+import { FONT } from './src/lib/theme';
 import { BLUE, AppBackground, OwlAvatar } from './src/components/ui';
 import { TabIcon } from './src/components/icons';
 import type { TabKey } from './src/components/icons';
@@ -54,39 +57,49 @@ import StorageScreen from './src/screens/StorageScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import AboutScreen from './src/screens/AboutScreen';
 import WidgetScreen from './src/screens/WidgetScreen';
+import NotificationsScreen from './src/screens/NotificationsScreen';
 
-const TABS: { key: TabKey; label: string }[] = [
-  { key: 'today', label: 'Hari Ini' },
-  { key: 'schedule', label: 'Jadwal' },
-  { key: 'tasks', label: 'Tugas' },
-  { key: 'notes', label: 'Catatan' },
-  { key: 'profile', label: 'Profil' },
+const TABS: { key: TabKey; labelKey: TranslationKey }[] = [
+  { key: 'today', labelKey: 'tab.today' },
+  { key: 'schedule', labelKey: 'tab.schedule' },
+  { key: 'tasks', labelKey: 'tab.tasks' },
+  { key: 'notes', labelKey: 'tab.notes' },
+  { key: 'profile', labelKey: 'tab.profile' },
 ];
 
-type SubPage = ProfilePage | 'licenses' | 'widget';
+type SubPage = ProfilePage | 'licenses' | 'widget' | 'notifications';
 
 const TAB_BAR_PADDING_X = 4;
 const TAB_BAR_HEIGHT = 72;
+/** Jarak navbar dari tepi kiri/kanan layar. */
+const TAB_BAR_MARGIN = 12;
+/** Ukuran lingkaran navbar saat menyusut (sama dengan tinggi bar). */
+const COLLAPSED_SIZE = TAB_BAR_HEIGHT;
 /**
- * Tab bar vertikal (revisi 2026-12-07): tiap tab berisi IKON DI ATAS
- * dan LABEL DI BAWAH ikon. Sejak revisi 2026-12-08, tab aktif ditandai
- * pill yang membungkus SELURUH item tab vertikal (ikon + label), bukan
- * lagi hanya di belakang ikon: lebar TETAP 64px × tinggi 56px
- * (setinggi area isi bar), mengikuti lebar slot tab (65,6px di layar
- * 360px) — dilebarkan dari 60px (revisi 2026-12-08) supaya label
- * "Hari Ini" tidak terlalu rapat ke pinggir pill.
+ * Navbar interaktif (v2.1.8, Soft Pastel Bento): bar melayang
+ * membulat, tiap tab berisi IKON DI ATAS dan LABEL DI BAWAH ikon.
+ * Tab aktif/sedang disorot ditandai chip pastel aksen di belakang
+ * IKON saja (lebar TETAP 56px × tinggi 34px), ikon + label berwarna
+ * aksen. Perilaku:
+ * - Scroll ke bawah di halaman tab mana pun: bar MEMENDEK halus ke
+ *   kanan menjadi lingkaran berisi hanya ikon tab aktif. Scroll
+ *   kembali ke atas, sampai paling atas, ganti tab, atau ketuk
+ *   lingkaran: bar memanjang lagi ke posisi awal.
+ * - Tekan-tahan lalu geser di bar: chip sorotan mengikuti jari antar
+ *   tab; lepas untuk pindah ke tab yang disorot.
  *
  * LARANGAN KERAS (pelajaran dari crash 2026-12-07 21:39 WITA): jangan
  * pernah menganimasikan properti `width` (JS driver) bersamaan dengan
  * transform native-driver pada node yang sama — React Native melempar
  * "Attempting to run JS driven animation on animated node that has
- * been moved to native" dan aplikasi crash. Karena lebar pill TETAP,
- * yang dianimasikan hanya `translateX` (dan `scale` saat ditekan),
- * semuanya dengan native driver. Tidak ada lagi pengukuran lebar
- * konten (measuredWidths) dan tidak ada scaleX.
+ * been moved to native" dan aplikasi crash. Rancangan aman di sini:
+ * - `width` + `opacity` bar/lingkaran dianimasikan JS driver pada
+ *   node container (tanpa transform native di node itu);
+ * - chip sorotan hanya `translateX` + `scale` native driver pada
+ *   node-nya sendiri (lebar chip TETAP, tidak ada animasi width).
  */
-const PILL_WIDTH = 64;
-const PILL_HEIGHT = 56;
+const PILL_WIDTH = 56;
+const PILL_HEIGHT = 34;
 
 function Shell() {
   const [tab, setTab] = useState<TabKey>('today');
@@ -123,18 +136,23 @@ function Shell() {
     nonce: number;
   } | null>(null);
   const insets = useSafeAreaInsets();
-  const { theme, isDark } = useTheme();
-  const { state, loaded, account, authReady, loginGuest, loginGoogle, setNotifPrompted, importSharedSchedule } = useZeitplan();
+  const { theme, isDark, themeColor } = useTheme();
+  const { state, loaded, account, authReady, loginGuest, loginGoogle, setNotifPrompted, importSharedSchedule, language, t } = useZeitplan();
   const notifAskedRef = useRef(false);
   /** Ref ke akun terbaru (dibaca handler deep link tanpa re-subscribe). */
   const accountRef = useRef(account);
   accountRef.current = account;
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
+  const authReadyRef = useRef(authReady);
+  authReadyRef.current = authReady;
   /**
-   * Id jadwal impor dari deep link yang dibuka SEBELUM akun selesai
-   * dimuat / sebelum login — dinavigasikan setelah login berhasil
-   * (lihat efek login di bawah).
+   * URL deep link berbagi yang dibuka sebelum data selesai dimuat /
+   * sebelum login. URL-nya diantre (belum diimpor) supaya impor tidak
+   * tertimpa pemuatan awal atau pergantian akun saat login.
    */
-  const pendingDeepLinkRef = useRef<string | null>(null);
+  const pendingSharedUrlsRef = useRef<string[]>([]);
+  const initialUrlHandledRef = useRef(false);
 
   // Tombol kembali Android (revisi v2.1.2): kembali ke lapisan
   // sebelumnya, BUKAN langsung keluar aplikasi. Urutan lapisan:
@@ -175,38 +193,86 @@ function Shell() {
     return () => sub.remove();
   }, [account, authStep, streakStatsOpen, noteEditor, page, licensesReturn, tab]);
 
-  // --- Navbar: pill indikator tab aktif (lebar TETAP, hanya
-  // translateX yang dianimasikan — semuanya native driver).
-  const [barWidth, setBarWidth] = useState(0);
+  // --- Navbar interaktif (v2.1.8): chip sorotan tab aktif, bar
+  // menyusut jadi lingkaran saat scroll ke bawah, dan tekan-tahan-
+  // geser antar tab. Lihat catatan larangan animasi di konstanta
+  // PILL_WIDTH di atas: width/opacity = JS driver di node container,
+  // translateX/scale chip = native driver di node chip sendiri.
+  const [barWidth, setBarWidth] = useState(
+    () => Dimensions.get('window').width - TAB_BAR_MARGIN * 2,
+  );
   const tabWidth = barWidth > 0 ? (barWidth - TAB_BAR_PADDING_X * 2) / TABS.length : 0;
   const activeIndex = TABS.findIndex((t) => t.key === tab);
-  const pillLeft = useRef(new Animated.Value(0)).current;
-  const dragX = useRef(new Animated.Value(0)).current;
+  const pillLeft = useRef(
+    new Animated.Value(
+      TAB_BAR_PADDING_X +
+        Math.max(
+          0,
+          ((Dimensions.get('window').width - TAB_BAR_MARGIN * 2 - TAB_BAR_PADDING_X * 2) /
+            TABS.length -
+            PILL_WIDTH) /
+            2,
+        ),
+    ),
+  ).current;
   const pillScale = useRef(new Animated.Value(1)).current;
-  // Ref untuk PanResponder (dibuat sekali) supaya callback-nya selalu
-  // membaca index & lebar tab terbaru, bukan nilai render pertama.
+  // Ref untuk PanResponder & handler scroll (dibuat sekali) supaya
+  // callback-nya selalu membaca nilai terbaru, bukan render pertama.
   const activeIndexRef = useRef(activeIndex);
   const tabWidthRef = useRef(0);
+  const barWidthRef = useRef(0);
   activeIndexRef.current = activeIndex;
 
-  // Posisi X pill = tengah slot tab aktif, dijepit di dalam bar.
-  // Hanya translateX yang dianimasikan (native driver) — lebar pill
-  // tetap PILL_WIDTH, jadi tidak ada animasi width/JS driver di node ini.
+  // Keadaan menyusut: 0 = bar penuh, 1 = lingkaran ikon tab aktif.
+  const collapse = useRef(new Animated.Value(0)).current;
+  const [barCollapsed, setBarCollapsed] = useState(false);
+  const barCollapsedRef = useRef(false);
+  const setBarCollapsedBoth = useCallback(
+    (collapsed: boolean) => {
+      if (barCollapsedRef.current === collapsed) return;
+      barCollapsedRef.current = collapsed;
+      setBarCollapsed(collapsed);
+      Animated.timing(collapse, {
+        toValue: collapsed ? 1 : 0,
+        duration: collapsed ? 300 : 340,
+        easing: collapsed ? Easing.out(Easing.cubic) : Easing.out(Easing.back(0.7)),
+        // JS driver: yang dianimasikan width + opacity container.
+        useNativeDriver: false,
+      }).start();
+    },
+    [collapse],
+  );
+
+  // Tab yang sedang disorot saat tekan-tahan-geser (null = tidak geser).
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const dragIndexRef = useRef<number | null>(null);
+  const highlightIndex = dragIndex ?? activeIndex;
+
+  /** Posisi X chip sorotan untuk slot tab tertentu (dijepit di dalam bar). */
+  const pillTargetFor = useCallback((index: number) => {
+    const w = tabWidthRef.current;
+    const bw = barWidthRef.current;
+    if (w <= 0 || bw <= 0) return TAB_BAR_PADDING_X;
+    const slotLeft = TAB_BAR_PADDING_X + w * index;
+    return Math.max(
+      TAB_BAR_PADDING_X,
+      Math.min(slotLeft + (w - PILL_WIDTH) / 2, bw - TAB_BAR_PADDING_X - PILL_WIDTH),
+    );
+  }, []);
+
+  // Chip sorotan meluncur ke tab aktif (hanya translateX, native
+  // driver). Saat sedang digeser jari, posisi chip dikendalikan jari.
   useEffect(() => {
     tabWidthRef.current = tabWidth;
-    if (tabWidth <= 0 || barWidth <= 0) return;
-    const slotLeft = TAB_BAR_PADDING_X + tabWidth * activeIndex;
-    const targetLeft = Math.max(
-      TAB_BAR_PADDING_X,
-      Math.min(slotLeft + (tabWidth - PILL_WIDTH) / 2, barWidth - TAB_BAR_PADDING_X - PILL_WIDTH),
-    );
+    barWidthRef.current = barWidth;
+    if (tabWidth <= 0 || dragIndexRef.current !== null) return;
     Animated.spring(pillLeft, {
-      toValue: targetLeft,
+      toValue: pillTargetFor(activeIndex),
       friction: 9,
       tension: 110,
       useNativeDriver: true,
     }).start();
-  }, [activeIndex, tabWidth, barWidth, pillLeft]);
+  }, [activeIndex, tabWidth, barWidth, pillLeft, pillTargetFor]);
 
   const pressPill = (to: number) => {
     Animated.sequence([
@@ -215,29 +281,141 @@ function Shell() {
     ]).start();
   };
 
-  // Geser (swipe) kiri/kanan pada tab bar untuk pindah tab.
+  // Sinyal scroll dari ScrollView kelima layar tab (onScroll diteruskan
+  // Shell ke tiap layar). Hysteresis: bar hanya menyusut setelah
+  // scroll ke bawah >28px dari titik balik arah DAN posisi sudah
+  // >90px dari atas; memanjang lagi setelah scroll ke atas >28px atau
+  // sampai paling atas (<=8px). Jarak 28px mencegah kedip saat jari
+  // ragu-ragu di tengah scroll.
+  const lastScrollYRef = useRef(0);
+  const scrollAnchorRef = useRef(0);
+  const lastScrollDyRef = useRef(0);
+  const handleTabScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = event.nativeEvent.contentOffset.y;
+      const dy = y - lastScrollYRef.current;
+      if (dy !== 0) {
+        // Arah scroll berbalik: titik ukur jarak dimulai dari sini.
+        if (Math.sign(dy) !== Math.sign(lastScrollDyRef.current)) {
+          scrollAnchorRef.current = lastScrollYRef.current;
+        }
+        lastScrollDyRef.current = dy;
+      }
+      lastScrollYRef.current = y;
+      if (y <= 8) {
+        scrollAnchorRef.current = y;
+        setBarCollapsedBoth(false);
+        return;
+      }
+      const travelled = y - scrollAnchorRef.current;
+      if (!barCollapsedRef.current && y > 90 && travelled > 28) {
+        scrollAnchorRef.current = y;
+        setBarCollapsedBoth(true);
+      } else if (barCollapsedRef.current && travelled < -28) {
+        scrollAnchorRef.current = y;
+        setBarCollapsedBoth(false);
+      }
+    },
+    [setBarCollapsedBoth],
+  );
+
+  // Ganti tab / buka sub-halaman / editor catatan: bar selalu kembali
+  // penuh dan pengukuran scroll di-reset (layar baru mulai dari atas,
+  // tidak ada event scroll yang terkirim untuk posisi awalnya).
+  useEffect(() => {
+    setBarCollapsedBoth(false);
+    lastScrollYRef.current = 0;
+    scrollAnchorRef.current = 0;
+    lastScrollDyRef.current = 0;
+  }, [tab, page, noteEditor, setBarCollapsedBoth]);
+
+  // Tekan-tahan lalu geser di bar: sorotan mengikuti jari antar tab,
+  // lepas untuk pindah ke tab yang disorot. Gerakan harus dominan
+  // horizontal supaya scroll vertikal halaman tidak ikut tertangkap;
+  // ketukan biasa tetap ditangani TouchableOpacity tiap tab.
   const tabPanResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponder: (_e, g) =>
-        Math.abs(g.dx) > 12 && Math.abs(g.dy) < 24,
+        !barCollapsedRef.current &&
+        Math.abs(g.dx) > 10 &&
+        Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (_e, g) => {
+        const w = tabWidthRef.current;
+        if (w <= 0) return;
+        const fingerX = g.moveX - TAB_BAR_MARGIN;
+        const idx = Math.max(
+          0,
+          Math.min(TABS.length - 1, Math.floor((fingerX - TAB_BAR_PADDING_X) / w)),
+        );
+        dragIndexRef.current = idx;
+        setDragIndex(idx);
+        Animated.spring(pillScale, {
+          toValue: 1.12,
+          friction: 7,
+          tension: 140,
+          useNativeDriver: true,
+        }).start();
+      },
       onPanResponderMove: (_e, g) => {
         const w = tabWidthRef.current;
-        if (w > 0) {
-          dragX.setValue(Math.max(-w, Math.min(w, g.dx)));
+        const bw = barWidthRef.current;
+        if (w <= 0 || bw <= 0) return;
+        const fingerX = g.moveX - TAB_BAR_MARGIN;
+        const idx = Math.max(
+          0,
+          Math.min(TABS.length - 1, Math.floor((fingerX - TAB_BAR_PADDING_X) / w)),
+        );
+        if (idx !== dragIndexRef.current) {
+          dragIndexRef.current = idx;
+          setDragIndex(idx);
         }
+        // Chip mengikuti jari persis (dijepit di dalam bar).
+        pillLeft.setValue(
+          Math.max(
+            TAB_BAR_PADDING_X,
+            Math.min(fingerX - PILL_WIDTH / 2, bw - TAB_BAR_PADDING_X - PILL_WIDTH),
+          ),
+        );
       },
-      onPanResponderRelease: (_e, g) => {
-        Animated.timing(dragX, { toValue: 0, duration: 160, useNativeDriver: true }).start();
-        const idx = activeIndexRef.current;
-        if (g.dx < -40 && idx < TABS.length - 1) {
-          setTab(TABS[idx + 1].key);
-        } else if (g.dx > 40 && idx > 0) {
-          setTab(TABS[idx - 1].key);
+      onPanResponderRelease: () => {
+        const idx = dragIndexRef.current ?? activeIndexRef.current;
+        dragIndexRef.current = null;
+        setDragIndex(null);
+        Animated.spring(pillScale, {
+          toValue: 1,
+          friction: 6,
+          tension: 120,
+          useNativeDriver: true,
+        }).start();
+        if (idx !== activeIndexRef.current) {
+          // Efek chip akan meluncurkannya ke slot tab baru.
+          setTab(TABS[idx].key);
+        } else {
+          Animated.spring(pillLeft, {
+            toValue: pillTargetFor(idx),
+            friction: 9,
+            tension: 110,
+            useNativeDriver: true,
+          }).start();
         }
       },
       onPanResponderTerminate: () => {
-        Animated.timing(dragX, { toValue: 0, duration: 160, useNativeDriver: true }).start();
+        dragIndexRef.current = null;
+        setDragIndex(null);
+        Animated.spring(pillScale, {
+          toValue: 1,
+          friction: 6,
+          tension: 120,
+          useNativeDriver: true,
+        }).start();
+        Animated.spring(pillLeft, {
+          toValue: pillTargetFor(activeIndexRef.current),
+          friction: 9,
+          tension: 110,
+          useNativeDriver: true,
+        }).start();
       },
     }),
   ).current;
@@ -259,22 +437,22 @@ function Shell() {
     if (!authReady || !account || account.notifPrompted || notifAskedRef.current) return;
     notifAskedRef.current = true;
     Alert.alert(
-      'Aktifkan notifikasi?',
-      'Aktifkan notifikasi agar Zeitplan bisa mengingatkan jadwal dan tugasmu.',
+      t('app.notifPromptTitle'),
+      t('app.notifPromptBody'),
       [
         {
-          text: 'Jangan tanyakan lagi',
+          text: t('app.notifPromptNever'),
           onPress: () => setNotifPrompted(false),
         },
         {
-          text: 'Nanti saja',
+          text: t('app.notifPromptLater'),
           style: 'cancel',
           // Sengaja TIDAK menyimpan apa-apa: prompt akan muncul lagi
           // saat aplikasi dibuka di sesi berikutnya.
           onPress: () => {},
         },
         {
-          text: 'Aktifkan notifikasi',
+          text: t('app.notifPromptEnable'),
           onPress: async () => {
             try {
               const status = await requestNotificationPermission();
@@ -286,7 +464,7 @@ function Shell() {
         },
       ],
     );
-  }, [authReady, account, setNotifPrompted]);
+  }, [authReady, account, setNotifPrompted, t]);
 
   // Setelah LOGIN berhasil, aplikasi HARUS mendarat di beranda (tab
   // Hari Ini), bukan di halaman yang terakhir dibuka. Penyebab bug yang
@@ -303,16 +481,7 @@ function Shell() {
     if (account && !prev) {
       setTab('today');
       setAuthStep('login');
-      // Tautan berbagi yang dibuka sebelum login: setelah login
-      // berhasil, langsung buka tabel jadwal yang diimpor itu.
-      const pendingId = pendingDeepLinkRef.current;
-      if (pendingId) {
-        pendingDeepLinkRef.current = null;
-        setSharingNav({ view: 'importedTable', importedId: pendingId, nonce: Date.now() });
-        setPage('sharing');
-      } else {
-        setPage(null);
-      }
+      setPage(null);
     }
   }, [account]);
 
@@ -322,34 +491,49 @@ function Shell() {
    * tautan web `https://www.zeitplan.my.id/bagikan?d=...` yang dibuka
    * aplikasi. Tautan di-decode & diimpor, lalu langsung dibuka tabelnya.
    * Tautan tidak valid -> Alert jujur, tidak ada yang diimpor.
-   * Bila akun belum siap / belum login, impor tetap dilakukan dan
-   * navigasinya ditunda sampai login berhasil (pendingDeepLinkRef).
+   * Bila data belum selesai dimuat / belum login, URL diantre dan
+   * baru diimpor setelah akun aktif siap — impor sebelum login bisa
+   * tertimpa state akun tujuan dan hilang.
    */
   const handleSharedLink = useCallback((url: string) => {
     if (!url.includes('bagikan?d=')) return;
     const decoded = decodeSharedLink(url);
     if (!decoded) {
       Alert.alert(
-        'Link jadwal tidak valid',
-        'Tautan jadwal ini rusak atau tidak didukung. Minta pemilik jadwal membagikan ulang tautannya.',
+        t('app.sharedLinkInvalidTitle'),
+        t('app.sharedLinkInvalidBody'),
       );
       return;
     }
-    const id = importSharedSchedule(decoded, url);
-    if (accountRef.current) {
-      setSharingNav({ view: 'importedTable', importedId: id, nonce: Date.now() });
-      setPage('sharing');
-    } else {
-      pendingDeepLinkRef.current = id;
+    if (!loadedRef.current || !authReadyRef.current || !accountRef.current) {
+      pendingSharedUrlsRef.current.push(url);
+      return;
     }
-  }, [importSharedSchedule]);
+    const id = importSharedSchedule(decoded, url);
+    setSharingNav({ view: 'importedTable', importedId: id, nonce: Date.now() });
+    setPage('sharing');
+  }, [importSharedSchedule, t]);
+
+  // Proses antrean deep link begitu data + akun siap (termasuk tepat
+  // setelah login). Semua tautan yang menunggu diimpor; tabel yang
+  // dibuka adalah tautan terakhir.
+  useEffect(() => {
+    if (!loaded || !authReady || !account) return;
+    if (pendingSharedUrlsRef.current.length === 0) return;
+    const urls = pendingSharedUrlsRef.current;
+    pendingSharedUrlsRef.current = [];
+    urls.forEach((url) => handleSharedLink(url));
+  }, [loaded, authReady, account, handleSharedLink]);
 
   useEffect(() => {
-    Linking.getInitialURL()
-      .then((url) => {
-        if (url) handleSharedLink(url);
-      })
-      .catch(() => undefined);
+    if (!initialUrlHandledRef.current) {
+      initialUrlHandledRef.current = true;
+      Linking.getInitialURL()
+        .then((url) => {
+          if (url) handleSharedLink(url);
+        })
+        .catch(() => undefined);
+    }
     const sub = Linking.addEventListener('url', ({ url }) => handleSharedLink(url));
     return () => sub.remove();
   }, [handleSharedLink]);
@@ -358,28 +542,34 @@ function Shell() {
   // arya): setiap kali agenda/tugas berubah, tulis ulang widget.json
   // dengan debounce 800ms supaya tidak menulis berlebihan saat
   // perubahan beruntun. Tombol manual "Perbarui data widget" dihapus.
-  // Widget native Android sendiri tetap me-refresh tampilannya paling
-  // cepat tiap 30 menit (updatePeriodMillis) — itu batas sistem.
-  // Kegagalan tulis ditelan diam-diam: widget hanya
-  // berfungsi di aplikasi, dan aplikasi tidak boleh crash karenanya.
+  // Sejak v2.1.8 widget mengikuti tema + bahasa, jadi perubahan
+  // warna tema, mode terang/gelap efektif, dan bahasa juga memicu
+  // penulisan ulang. Widget native Android sendiri tetap me-refresh
+  // tampilannya paling cepat tiap 30 menit (updatePeriodMillis) —
+  // itu batas sistem. Kegagalan tulis ditelan diam-diam: widget
+  // hanya berfungsi di aplikasi, dan aplikasi tidak boleh crash
+  // karenanya.
   useEffect(() => {
     const timer = setTimeout(() => {
-      refreshWidgetData(state).catch(() => {});
+      refreshWidgetData(state, language, themeColor, isDark).catch(() => {});
     }, 800);
     return () => clearTimeout(timer);
-  }, [state.agenda, state.tasks]);
+  }, [state.agenda, state.tasks, language, themeColor, isDark]);
 
   // Notifikasi terjadwal NYATA (revisi v2.1.2): jadwalkan ulang
-  // pengingat agenda/tugas setiap kali datanya berubah (debounce 1
-  // detik) dan saat aplikasi dibuka. Bila izin belum diberikan atau
-  // modul tidak ada, fungsi ini diam saja — aplikasi tetap jalan.
+  // pengingat agenda/tugas + ucapan hari penting (v2.1.8) setiap
+  // kali datanya berubah (debounce 1 detik) dan saat aplikasi
+  // dibuka. Bahasa ikut jadi pemicu supaya judul+isi ucapan hari
+  // penting mengikuti bahasa terpilih. Bila izin belum diberikan
+  // atau modul tidak ada, fungsi ini diam saja — aplikasi tetap jalan.
   useEffect(() => {
     if (!loaded || !account) return;
+    setupNotifications(language);
     const timer = setTimeout(() => {
-      rescheduleAllNotifications(state.agenda, state.tasks).catch(() => {});
+      rescheduleAllNotifications(state.agenda, state.tasks, language).catch(() => {});
     }, 1000);
     return () => clearTimeout(timer);
-  }, [loaded, account, state.agenda, state.tasks]);
+  }, [loaded, account, state.agenda, state.tasks, language]);
 
   if (!authReady) {
     return (
@@ -496,6 +686,14 @@ function Shell() {
       </AppBackground>
     );
   }
+  if (page === 'notifications') {
+    return (
+      <AppBackground>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <NotificationsScreen onBack={() => setPage(null)} />
+      </AppBackground>
+    );
+  }
 
   // Halaman editor catatan (layar penuh, bukan pop-up).
   if (noteEditor) {
@@ -518,10 +716,13 @@ function Shell() {
           <TodayScreen
             onOpenProfile={() => setTab('profile')}
             onOpenStreakStats={() => setStreakStatsOpen(true)}
+            onOpenNotifications={() => setPage('notifications')}
+            onScroll={handleTabScroll}
           />
         ) : null}
         {tab === 'schedule' ? (
           <ScheduleScreen
+            onScroll={handleTabScroll}
             onOpenSharing={(view) => {
               setSharingNav({ view, nonce: Date.now() });
               setPage('sharing');
@@ -530,13 +731,20 @@ function Shell() {
         ) : null}
         {tab === 'tasks' ? (
           <TasksScreen
+            onScroll={handleTabScroll}
             filterRequest={tasksFilterRequest}
             onFilterRequestConsumed={clearTasksFilterRequest}
           />
         ) : null}
-        {tab === 'notes' ? <NotesScreen onOpenEditor={(note) => setNoteEditor({ note })} /> : null}
+        {tab === 'notes' ? (
+          <NotesScreen
+            onScroll={handleTabScroll}
+            onOpenEditor={(note) => setNoteEditor({ note })}
+          />
+        ) : null}
         {tab === 'profile' ? (
           <ProfileScreen
+            onScroll={handleTabScroll}
             onOpenPage={(p) => {
               if (p === 'sharing') {
                 setSharingNav({ view: 'menu', nonce: Date.now() });
@@ -556,82 +764,197 @@ function Shell() {
       {/* Pop-up statistik streak (di atas semua tab). */}
       <StreakStatsModal visible={streakStatsOpen} onClose={() => setStreakStatsOpen(false)} />
 
+      {/* Navbar interaktif (v2.1.8): bar melayang membulat yang
+          memendek ke kanan menjadi lingkaran ikon tab aktif saat
+          halaman di-scroll ke bawah, dan memanjang lagi saat scroll
+          ke atas / ketuk lingkaran. Width + opacity dianimasikan JS
+          driver pada container ini; chip sorotan di dalamnya hanya
+          transform native driver (larangan crash 2026-12-07). */}
       <View
-        style={[
-          styles.tabBarWrap,
-          { bottom: insets.bottom + 10 },
-        ]}
-        {...tabPanResponder.panHandlers}>
-        <View
+        style={[styles.tabBarWrap, { bottom: insets.bottom + 10 }]}
+        onLayout={(e) => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0) setBarWidth(w);
+        }}>
+        <Animated.View
           style={[
             styles.tabBar,
-            { backgroundColor: theme.tabBar, borderColor: theme.glassBorder },
+            {
+              backgroundColor: theme.tabBar,
+              borderColor: theme.glassBorder,
+              shadowColor: theme.shadow,
+              width: collapse.interpolate({
+                inputRange: [0, 1],
+                outputRange: [barWidth, COLLAPSED_SIZE],
+                extrapolate: 'clamp',
+              }),
+            },
           ]}
-          onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}>
-          {/* Pill indikator tab aktif (lebar tetap 64×56) membungkus
-              SELURUH item tab vertikal (ikon + label) — hanya
-              translateX yang dianimasikan (native driver) */}
-          {tabWidth > 0 ? (
-            <Animated.View
-              style={[
-                styles.tabPill,
-                {
-                  width: PILL_WIDTH,
-                  height: PILL_HEIGHT,
-                  transform: [
-                    { translateX: Animated.add(pillLeft, dragX) },
-                    { scale: pillScale },
-                  ],
-                },
-              ]}>
-              <LinearGradient
-                colors={[BLUE, BLUE_LIGHT]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.tabPillGradient}
+          {...tabPanResponder.panHandlers}>
+          {/* Baris tab: lebar TETAP selebar bar penuh dan menempel ke
+              kanan, jadi saat bar menyusut tab terpotong dari kiri
+              (efek memendek ke kanan) tanpa ikon/label ikut gepeng. */}
+          <Animated.View
+            style={[
+              styles.tabRow,
+              {
+                width: barWidth,
+                opacity: collapse.interpolate({
+                  inputRange: [0, 0.55],
+                  outputRange: [1, 0],
+                  extrapolate: 'clamp',
+                }),
+              },
+            ]}
+            pointerEvents={barCollapsed ? 'none' : 'auto'}>
+            {/* Chip pastel aksen di belakang ikon tab aktif/disorot —
+                hanya translateX + scale (native driver), lebar tetap. */}
+            {tabWidth > 0 ? (
+              <Animated.View
+                style={[
+                  styles.tabPill,
+                  {
+                    backgroundColor: theme.accentSoft,
+                    transform: [{ translateX: pillLeft }, { scale: pillScale }],
+                  },
+                ]}
               />
-            </Animated.View>
-          ) : null}
-          {TABS.map((t) => {
-            const active = tab === t.key;
-            return (
-              <TouchableOpacity
-                key={t.key}
-                style={styles.tabButton}
-                onPress={() => setTab(t.key)}
-                onPressIn={() => pressPill(1.06)}
-                onLongPress={() => {
-                  setTab(t.key);
-                  pressPill(1.14);
-                }}
-                delayLongPress={220}
-                accessibilityLabel={t.label}
-                accessibilityState={{ selected: active }}>
-                {/* Ikon di atas, label di bawah ikon (layout vertikal) */}
-                <View style={styles.tabIconWrap}>
-                  <TabIcon
-                    tab={t.key}
-                    size={22}
-                    color={active ? '#fff' : theme.inactive}
-                  />
-                </View>
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    // Label tab aktif berwarna putih di atas pill biru
-                    // (di kedua tema), karena pill kini membungkus label.
-                    { color: active ? '#fff' : theme.inactive },
-                    active ? styles.tabLabelActive : undefined,
-                  ]}
-                  numberOfLines={1}>
-                  {t.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+            ) : null}
+            {TABS.map((tabItem, index) => {
+              const highlighted = index === highlightIndex;
+              const color = highlighted ? theme.accent : theme.inactive;
+              return (
+                <TouchableOpacity
+                  key={tabItem.key}
+                  style={styles.tabButton}
+                  onPress={() => setTab(tabItem.key)}
+                  onPressIn={() => pressPill(1.06)}
+                  accessibilityLabel={t(tabItem.labelKey)}
+                  accessibilityState={{ selected: tab === tabItem.key }}
+                  accessibilityRole="tab">
+                  {/* Ikon di atas, label di bawah ikon (layout vertikal) */}
+                  <View style={styles.tabIconWrap}>
+                    <TabIcon tab={tabItem.key} size={22} color={color} active={highlighted} />
+                  </View>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      { color },
+                      highlighted ? styles.tabLabelActive : undefined,
+                    ]}
+                    numberOfLines={1}>
+                    {t(tabItem.labelKey)}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </Animated.View>
+
+          {/* Lingkaran hasil menyusut: hanya ikon tab aktif di atas
+              chip pastel aksen. Ketuk untuk memanjangkan lagi. */}
+          <Animated.View
+            style={[
+              styles.collapsedCircle,
+              {
+                opacity: collapse.interpolate({
+                  inputRange: [0.55, 1],
+                  outputRange: [0, 1],
+                  extrapolate: 'clamp',
+                }),
+              },
+            ]}
+            pointerEvents={barCollapsed ? 'auto' : 'none'}>
+            <TouchableOpacity
+              style={styles.collapsedButton}
+              onPress={() => setBarCollapsedBoth(false)}
+              accessibilityLabel={t('app.expandNav')}
+              accessibilityRole="button">
+              <View style={[styles.collapsedChip, { backgroundColor: theme.accentSoft }]}>
+                <TabIcon tab={tab} size={24} color={theme.accent} active />
+              </View>
+            </TouchableOpacity>
+          </Animated.View>
+        </Animated.View>
       </View>
     </AppBackground>
+  );
+}
+
+/**
+ * ErrorBoundary menerima bahasa dari store: pembungkus ini berada DI
+ * DALAM ZeitplanProvider (tempat bahasa tersimpan dibaca) tetapi DI
+ * LUAR Shell, jadi error render Shell tetap tertangkap dan layar
+ * pemulihannya tampil dalam bahasa terpilih.
+ */
+function LocalizedErrorBoundary({ children }: { children: React.ReactNode }) {
+  const { language } = useLanguage();
+  return <ErrorBoundary language={language}>{children}</ErrorBoundary>;
+}
+
+/**
+ * Overlay splash animasi halus (v2.1.8): setelah font siap, logo
+ * burung hantu muncul dengan fade + scale lembut di atas latar yang
+ * sama persis dengan splash native (assets/splash.png), lalu overlay
+ * memudar dan dilepas. Total tampil ±1 detik (< 3 detik), sekali per
+ * peluncuran. pointerEvents="none" sepanjang animasi, jadi overlay
+ * tidak pernah menghalangi sentuhan — layar di bawahnya (login /
+ * beranda) sudah hidup sejak awal.
+ */
+function SplashOverlay({ onDone }: { onDone: () => void }) {
+  const opacity = useRef(new Animated.Value(1)).current;
+  const logoScale = useRef(new Animated.Value(0.88)).current;
+  const logoOpacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const animation = Animated.sequence([
+      Animated.parallel([
+        Animated.timing(logoOpacity, {
+          toValue: 1,
+          duration: 350,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(logoScale, {
+          toValue: 1,
+          duration: 500,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.delay(300),
+      Animated.timing(opacity, {
+        toValue: 0,
+        duration: 400,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    animation.start(({ finished }) => {
+      if (finished) onDone();
+    });
+    return () => animation.stop();
+  }, [logoOpacity, logoScale, opacity, onDone]);
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[styles.splashOverlay, { opacity }]}>
+      <LinearGradient
+        colors={['#EAF3FE', '#D6E7FF']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0, y: 1 }}
+        style={styles.splashGradient}>
+        <Animated.View
+          style={{
+            alignItems: 'center',
+            opacity: logoOpacity,
+            transform: [{ scale: logoScale }],
+          }}>
+          <OwlAvatar size={132} />
+          <Text style={styles.splashWordmark}>Zeitplan</Text>
+        </Animated.View>
+      </LinearGradient>
+    </Animated.View>
   );
 }
 
@@ -642,26 +965,33 @@ export default function App() {
     setupNotifications();
   }, []);
 
-  // Muat Plus Jakarta Sans dulu; jangan render teks aplikasi sebelum
+  // Muat Inter dulu; jangan render teks aplikasi sebelum
   // font siap, supaya tidak ada teks yang sempat tampil dengan font sistem.
   // Kalau pemuatan font gagal (seharusnya tidak terjadi karena font
   // terbundel lokal), lanjutkan saja agar aplikasi tidak macet di layar muat.
   const [fontsLoaded, fontError] = useFonts({
-    [FONT.regular]: PlusJakartaSans_400Regular,
-    [FONT.medium]: PlusJakartaSans_500Medium,
-    [FONT.semiBold]: PlusJakartaSans_600SemiBold,
-    [FONT.bold]: PlusJakartaSans_700Bold,
+    [FONT.regular]: Inter_400Regular,
+    [FONT.medium]: Inter_500Medium,
+    [FONT.semiBold]: Inter_600SemiBold,
+    [FONT.bold]: Inter_700Bold,
+    [FONT.extraBold]: Inter_800ExtraBold,
   });
+
+  // Overlay splash animasi sekali per peluncuran (v2.1.8); dilepas
+  // dari tree setelah memudar. State di sini (bukan di Shell) supaya
+  // tetap tampil mulus apa pun keadaan login/muat di bawahnya.
+  const [splashVisible, setSplashVisible] = useState(true);
+  const hideSplash = useCallback(() => setSplashVisible(false), []);
 
   if (!fontsLoaded && !fontError) {
     return (
       <SafeAreaProvider>
         <LinearGradient
-          colors={['#cbe9fd', '#EAF3FE', '#F4F7FE']}
+          colors={['#EAF3FE', '#D6E7FF']}
           start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
+          end={{ x: 0, y: 1 }}
           style={styles.loading}>
-          <OwlAvatar size={72} />
+          <OwlAvatar size={96} />
           <ActivityIndicator size="large" color={BLUE} style={{ marginTop: 24 }} />
         </LinearGradient>
       </SafeAreaProvider>
@@ -674,10 +1004,11 @@ export default function App() {
         {/* Error Boundary (revisi v2.1.6): error render di layar mana
             pun ditangkap di sini dan menampilkan layar pemulihan,
             bukan mematikan aplikasi ("Zeitplan telah berhenti"). */}
-        <ErrorBoundary>
+        <LocalizedErrorBoundary>
           <Shell />
-        </ErrorBoundary>
+        </LocalizedErrorBoundary>
       </ZeitplanProvider>
+      {splashVisible ? <SplashOverlay onDone={hideSplash} /> : null}
     </SafeAreaProvider>
   );
 }
@@ -688,51 +1019,69 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
   },
+  splashOverlay: {
+    bottom: 0,
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    zIndex: 50,
+  },
+  splashGradient: {
+    alignItems: 'center',
+    flex: 1,
+    justifyContent: 'center',
+  },
+  splashWordmark: {
+    color: '#14337F',
+    fontFamily: FONT.extraBold,
+    fontSize: 28,
+    letterSpacing: 0.4,
+    marginTop: 18,
+  },
   content: { flex: 1 },
   tabBarWrap: {
-    // Navbar MENGAMBANG (revisi 2026-12-08, klarifikasi arya): frame
-    // navbar DIKUNCI posisinya dengan position absolute di bawah layar,
-    // di ATAS konten — konten boleh di-scroll dan LEWAT DI BELAKANG
-    // frame navbar (tetap kelihatan, tetap bisa dipakai navigasi).
-    // Karena bar tidak lagi mengambil ruang layout, tiap layar memberi
-    // jarak bawah sendiri (TAB_BAR_CLEARANCE di ui.tsx) supaya item
-    // paling bawah bisa di-scroll sampai kelihatan penuh di atas bar.
+    // Navbar MENGAMBANG: dikunci posisinya dengan position absolute di
+    // bawah layar, di ATAS konten — konten boleh di-scroll dan LEWAT
+    // DI BELAKANG navbar. alignItems flex-end membuat bar menyusut
+    // KE KANAN (tepi kanan tetap, tepi kiri yang bergerak).
+    alignItems: 'flex-end',
     backgroundColor: 'transparent',
     bottom: 0,
-    left: 12,
+    left: TAB_BAR_MARGIN,
     position: 'absolute',
-    right: 12,
+    right: TAB_BAR_MARGIN,
     zIndex: 10,
   },
   tabBar: {
-    alignItems: 'center',
     borderRadius: TAB_BAR_HEIGHT / 2,
     borderWidth: 1,
     elevation: 10,
     flexDirection: 'row',
     height: TAB_BAR_HEIGHT,
+    // Baris tab menempel ke kanan saat lebar menyusut.
+    justifyContent: 'flex-end',
     overflow: 'hidden',
+    shadowOffset: { height: 6, width: 0 },
+    shadowOpacity: 0.16,
+    shadowRadius: 16,
+  },
+  tabRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    height: TAB_BAR_HEIGHT,
     paddingHorizontal: TAB_BAR_PADDING_X,
     paddingVertical: 8,
-    shadowColor: '#03195b',
-    shadowOffset: { height: 6, width: 0 },
-    shadowOpacity: 0.18,
-    shadowRadius: 16,
   },
   tabPill: {
     borderRadius: PILL_HEIGHT / 2,
+    height: PILL_HEIGHT,
     left: 0,
-    overflow: 'hidden',
     position: 'absolute',
-    // Pill setinggi area isi bar (56px): top = padding vertikal bar.
+    // Chip setinggi area ikon: top = padding vertikal baris tab.
     top: 8,
-    elevation: 4,
-    shadowColor: '#03195b',
-    shadowOffset: { height: 3, width: 0 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+    width: PILL_WIDTH,
   },
-  tabPillGradient: { flex: 1 },
   tabButton: {
     alignItems: 'center',
     flex: 1,
@@ -743,10 +1092,32 @@ const styles = StyleSheet.create({
   },
   tabIconWrap: {
     alignItems: 'center',
-    height: 32,
+    height: PILL_HEIGHT,
     justifyContent: 'center',
-    width: 60,
+    width: PILL_WIDTH,
   },
   tabLabel: { fontSize: 11, fontFamily: FONT.medium, lineHeight: 14 },
-  tabLabelActive: { fontFamily: FONT.bold },
+  tabLabelActive: { fontFamily: FONT.extraBold },
+  collapsedCircle: {
+    alignItems: 'center',
+    bottom: 0,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    width: COLLAPSED_SIZE,
+  },
+  collapsedButton: {
+    alignItems: 'center',
+    height: COLLAPSED_SIZE,
+    justifyContent: 'center',
+    width: COLLAPSED_SIZE,
+  },
+  collapsedChip: {
+    alignItems: 'center',
+    borderRadius: 24,
+    height: 48,
+    justifyContent: 'center',
+    width: 48,
+  },
 });
