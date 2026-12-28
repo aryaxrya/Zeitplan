@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -10,8 +11,8 @@ import {
 import { ShieldCheck, User } from 'lucide-react-native';
 import { getGoogleConfig, signInWithGoogleNative } from '../lib/auth';
 import type { GoogleProfile } from '../lib/auth';
-import { useTheme } from '../lib/store';
-import { BLUE, FONT, OwlAvatar } from '../components/ui';
+import { useLanguage, useTheme } from '../lib/store';
+import { Card, FONT, IconChip, OwlAvatar, PrimaryButton } from '../components/ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 /**
@@ -33,17 +34,13 @@ export default function LoginScreen({
   onGuest: () => void;
 }) {
   const { theme } = useTheme();
+  const { t, language } = useLanguage();
   const insets = useSafeAreaInsets();
   const config = getGoogleConfig();
   const [busy, setBusy] = useState(false);
 
   const onGoogleNotReadyPress = () => {
-    Alert.alert(
-      'Login Google belum siap',
-      'Akun Google Cloud untuk Zeitplan belum disiapkan (Client ID masih kosong di app.json). ' +
-        'Ikuti langkah di GOOGLE_SETUP.md di repo, lalu rebuild aplikasinya. ' +
-        'Sementara itu kamu bisa masuk tanpa akun.',
-    );
+    Alert.alert(t('auth.googleNotReadyTitle'), t('auth.googleNotReadyMessage'));
   };
 
   /**
@@ -55,32 +52,29 @@ export default function LoginScreen({
   const onGooglePress = async () => {
     if (busy) return;
     setBusy(true);
-    const result = await signInWithGoogleNative();
+    const result = await signInWithGoogleNative(language);
     setBusy(false);
     if (result.ok) {
       onGoogleLogin(result.profile);
       return;
     }
     if (result.cancelled) return; // Pengguna membatalkan — diam saja.
-    Alert.alert('Login Google', result.error);
+    Alert.alert(t('auth.googleLogin'), result.error);
   };
 
   return (
-    <View
-      style={[
-        styles.root,
+    <ScrollView
+      style={styles.root}
+      contentContainerStyle={[
+        styles.content,
         { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 },
-      ]}>
+      ]}
+      showsVerticalScrollIndicator={false}>
       <View style={styles.hero}>
-        <OwlAvatar size={64} />
+        <OwlAvatar size={84} />
         <Text style={[styles.title, { color: theme.text }]}>Zeitplan</Text>
-        <Text style={[styles.tagline, { color: theme.muted }]}>
-          Atur harimu, raih harimu.
-        </Text>
-        <Text style={[styles.owlSays, { color: theme.muted }]}>
-          Masuk dulu yuk, supaya jadwal, tugas, dan catatanmu tersimpan atas
-          namamu.
-        </Text>
+        <Text style={[styles.tagline, { color: theme.muted }]}>{t('auth.tagline')}</Text>
+        <Text style={[styles.owlSays, { color: theme.muted }]}>{t('auth.loginPrompt')}</Text>
       </View>
 
       <View style={styles.body}>
@@ -89,100 +83,82 @@ export default function LoginScreen({
             style={[styles.googleButton, { backgroundColor: theme.card, borderColor: theme.border }]}
             onPress={onGooglePress}
             disabled={busy}>
-            <View style={styles.googleG}>
-              <Text style={styles.googleGText}>G</Text>
+            <View style={[styles.googleG, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <Text style={[styles.googleGText, { color: theme.accent }]}>G</Text>
             </View>
-            <Text style={[styles.googleText, { color: theme.text }]}>Lanjutkan dengan Google</Text>
+            <Text style={[styles.googleText, { color: theme.text }]}>{t('auth.continueWithGoogle')}</Text>
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
             style={[styles.googleButton, { backgroundColor: theme.card, borderColor: theme.border }]}
             onPress={onGoogleNotReadyPress}
             disabled={busy}>
-            <View style={styles.googleG}>
-              <Text style={styles.googleGText}>G</Text>
+            <View style={[styles.googleG, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <Text style={[styles.googleGText, { color: theme.accent }]}>G</Text>
             </View>
-            <Text style={[styles.googleText, { color: theme.text }]}>Lanjutkan dengan Google</Text>
+            <Text style={[styles.googleText, { color: theme.text }]}>{t('auth.continueWithGoogle')}</Text>
           </TouchableOpacity>
         )}
         {!config.configured ? (
           <Text style={[styles.setupNote, { color: theme.muted }]}>
-            Login Google masih menunggu setup di Google Cloud Console
-            (lihat GOOGLE_SETUP.md).
+            {t('auth.googleSetupNote')}
           </Text>
         ) : null}
 
-        <TouchableOpacity
-          style={[styles.guestButton, { backgroundColor: BLUE }]}
-          onPress={onGuest}
-          disabled={busy}>
-          <User size={18} color="#fff" />
-          <Text style={styles.guestText}>Masuk tanpa akun</Text>
-        </TouchableOpacity>
+        <View style={{ marginTop: 12 }}>
+          <PrimaryButton
+            label={t('auth.continueWithoutAccount')}
+            icon={<User size={18} color={theme.onAccent} />}
+            onPress={onGuest}
+            disabled={busy}
+          />
+        </View>
 
         {busy ? <ActivityIndicator size="large" color={theme.accent} style={{ marginTop: 20 }} /> : null}
 
-        <View style={[styles.privacyCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-          <ShieldCheck size={20} color={theme.accent} />
+        <Card pastel="green" style={styles.privacyCard}>
+          <IconChip icon={ShieldCheck} tone="green" size={40} />
           <Text style={[styles.privacyText, { color: theme.muted }]}>
-            Privasi login: kamu memilih akun Google lewat pemilih akun
-            sistem di HP — kata sandi tidak pernah dimasukkan di aplikasi
-            ini dan tidak bisa dilihat developer. Zeitplan hanya menerima
-            nama, email, dan foto profilmu dari Google. Semua datamu
-            tersimpan di HP ini.
+            {t('auth.privacyNote')}
           </Text>
-        </View>
+        </Card>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, paddingHorizontal: 24 },
+  root: { flex: 1 },
+  content: { flexGrow: 1, paddingHorizontal: 24 },
   hero: { alignItems: 'center', marginTop: 12 },
-  title: { fontSize: 30, fontFamily: FONT.bold, marginTop: 12 },
+  title: { fontSize: 34, fontFamily: FONT.extraBold, letterSpacing: -0.6, marginTop: 14 },
   tagline: { fontFamily: FONT.regular, fontSize: 15, marginTop: 4 },
   owlSays: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 19, marginTop: 16, textAlign: 'center' },
-  body: { flex: 1, justifyContent: 'flex-end' },
+  body: { flex: 1, justifyContent: 'flex-end', marginTop: 32 },
   googleButton: {
     alignItems: 'center',
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
     flexDirection: 'row',
     gap: 12,
     justifyContent: 'center',
-    paddingVertical: 14,
+    paddingVertical: 15,
   },
   googleG: {
     alignItems: 'center',
-    backgroundColor: '#fff',
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    height: 28,
+    height: 30,
     justifyContent: 'center',
-    width: 28,
+    width: 30,
   },
-  googleGText: { color: '#2668E8', fontSize: 17, fontFamily: FONT.bold },
+  googleGText: { fontSize: 17, fontFamily: FONT.extraBold },
   googleText: { fontSize: 15, fontFamily: FONT.bold },
   setupNote: { fontFamily: FONT.regular, fontSize: 12, marginTop: 8, textAlign: 'center' },
-  guestButton: {
-    alignItems: 'center',
-    borderRadius: 14,
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'center',
-    marginTop: 12,
-    paddingVertical: 14,
-  },
-  guestText: { color: '#fff', fontSize: 15, fontFamily: FONT.bold },
   privacyCard: {
-    borderRadius: 14,
-    borderWidth: 1,
     flexDirection: 'row',
-    gap: 10,
+    gap: 12,
     marginTop: 20,
-    padding: 14,
   },
   privacyText: { flex: 1, fontFamily: FONT.regular, fontSize: 12, lineHeight: 18 },
 });
