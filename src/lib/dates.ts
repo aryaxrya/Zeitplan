@@ -1,3 +1,5 @@
+import type { Language } from './i18n';
+
 const DAYS_ID = [
   'Minggu',
   'Senin',
@@ -9,6 +11,33 @@ const DAYS_ID = [
 ];
 
 const DAYS_SHORT_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+const DAYS_EN = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+const DAYS_SHORT_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const MONTHS_EN = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
 
 const MONTHS_ID = [
   'Januari',
@@ -58,26 +87,31 @@ export function parseKey(key: string): Date {
 }
 
 /** "Senin, 8 Desember 2026" — aman: tanggal tidak valid mengembalikan key aslinya. */
-export function formatDateLong(key: string): string {
+export function formatDateLong(key: string, language: Language = 'id'): string {
   const d = parseKey(key);
   if (Number.isNaN(d.getMonth())) return key;
-  return `${DAYS_ID[d.getDay()]}, ${d.getDate()} ${MONTHS_ID[d.getMonth()]} ${d.getFullYear()}`;
+  const days = language === 'en' ? DAYS_EN : DAYS_ID;
+  const months = language === 'en' ? MONTHS_EN : MONTHS_ID;
+  return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 /** "8 Des" — aman: tanggal tidak valid mengembalikan string kosong. */
-export function formatDateShort(key: string): string {
+export function formatDateShort(key: string, language: Language = 'id'): string {
   const d = parseKey(key);
   if (Number.isNaN(d.getMonth())) return '';
-  return `${d.getDate()} ${MONTHS_ID[d.getMonth()].slice(0, 3)}`;
+  const months = language === 'en' ? MONTHS_EN : MONTHS_ID;
+  return `${d.getDate()} ${months[d.getMonth()].slice(0, 3)}`;
 }
 
-export function dayNameShort(dayIndex: number): string {
+export function dayNameShort(dayIndex: number, language: Language = 'id'): string {
   // dayIndex: 0 = Senin ... 6 = Minggu
-  return DAYS_SHORT_ID[(dayIndex + 1) % 7];
+  const days = language === 'en' ? DAYS_SHORT_EN : DAYS_SHORT_ID;
+  return days[(dayIndex + 1) % 7];
 }
 
-export function dayNameLong(dayIndex: number): string {
-  return DAYS_ID[(dayIndex + 1) % 7];
+export function dayNameLong(dayIndex: number, language: Language = 'id'): string {
+  const days = language === 'en' ? DAYS_EN : DAYS_ID;
+  return days[(dayIndex + 1) % 7];
 }
 
 /** Nomor hari ini dalam skema Senin=0 ... Minggu=6 */
