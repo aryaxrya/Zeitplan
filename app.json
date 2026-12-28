@@ -12,7 +12,7 @@
       ],
       "package": "id.my.zeitplan.app",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 10
+      "versionCode": 11
     },
     "extra": {
       "eas": {
@@ -65,7 +65,7 @@
       "resizeMode": "contain"
     },
     "userInterfaceStyle": "light",
-    "version": "2.1.9",
+    "version": "3.0.0",
     "web": {
       "bundler": "metro",
       "favicon": "./assets/favicon.png",
