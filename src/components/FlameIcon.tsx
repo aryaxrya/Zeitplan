@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, View } from 'react-native';
+import { Animated, Easing, View } from 'react-native';
 import Svg, { Circle, Defs, G, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
+import { translate } from '../lib/i18n';
+import type { Language, TranslationKey } from '../lib/i18n';
 
 /**
  * Api streak 4 tahap (permintaan arya 2026-12-08): target 7 hari (1
@@ -14,7 +16,8 @@ import Svg, { Circle, Defs, G, LinearGradient, Path, RadialGradient, Stop } from
  *
  * Bentuk api memakai path ikon Flame (Lucide, ISC) yang digambar
  * ulang dengan gradasi warna tahapnya — BUKAN lagi ikon Flame polos.
- * Animasi berkobar: skala + opacity berdenyut (Animated native
+ * Animasi berkobar v2.1.8: denyut easing sinus yang halus, lidah
+ * api dalam bergradasi, percikan menyusut saat naik (Animated native
  * driver). Tahap tinggi = denyut lebih cepat & lebih besar.
  */
 
@@ -104,11 +107,36 @@ export const FLAME_STAGES: FlameStage[] = [
   },
 ];
 
-/** Tahap api dari jumlah hari streak (0–4). */
-export function getStreakStage(streak: number): FlameStage {
-  if (streak <= 0) return FLAME_STAGES[0];
+/** Kunci kamus nama/penjelasan/rentang hari tiap tahap (0–4). */
+const STAGE_LABEL_KEYS: { name: TranslationKey; desc: TranslationKey; dayRange: TranslationKey }[] = [
+  { name: 'streak.stage0Name', desc: 'streak.stage0Desc', dayRange: 'streak.stage0DayRange' },
+  { name: 'streak.stage1Name', desc: 'streak.stage1Desc', dayRange: 'streak.stage1DayRange' },
+  { name: 'streak.stage2Name', desc: 'streak.stage2Desc', dayRange: 'streak.stage2DayRange' },
+  { name: 'streak.stage3Name', desc: 'streak.stage3Desc', dayRange: 'streak.stage3DayRange' },
+  { name: 'streak.stage4Name', desc: 'streak.stage4Desc', dayRange: 'streak.stage4DayRange' },
+];
+
+/** Satu tahap dengan label (nama/desc/rentang hari) dalam bahasa terpilih. */
+function localizeStage(stage: FlameStage, language: Language): FlameStage {
+  const keys = STAGE_LABEL_KEYS[stage.stage];
+  return {
+    ...stage,
+    name: translate(language, keys.name),
+    desc: translate(language, keys.desc),
+    dayRange: translate(language, keys.dayRange),
+  };
+}
+
+/** Semua tahap api (0–4) dengan label dalam bahasa terpilih. */
+export function getFlameStages(language: Language = 'id'): FlameStage[] {
+  return FLAME_STAGES.map((stage) => localizeStage(stage, language));
+}
+
+/** Tahap api dari jumlah hari streak (0–4), label dalam bahasa terpilih. */
+export function getStreakStage(streak: number, language: Language = 'id'): FlameStage {
+  if (!Number.isFinite(streak) || streak <= 0) return localizeStage(FLAME_STAGES[0], language);
   const week = Math.min(4, Math.ceil(streak / 7));
-  return FLAME_STAGES[week];
+  return localizeStage(FLAME_STAGES[week], language);
 }
 
 /**
@@ -196,7 +224,12 @@ function Ember({
     const anim = Animated.loop(
       Animated.sequence([
         Animated.delay(spot.delay),
-        Animated.timing(p, { toValue: 1, duration, useNativeDriver: true }),
+        Animated.timing(p, {
+          toValue: 1,
+          duration,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
         // Reset instan ke 0 supaya siklus berikutnya mulai dari bawah lagi.
         Animated.timing(p, { toValue: 0, duration: 1, useNativeDriver: true }),
       ]),
@@ -211,6 +244,8 @@ function Ember({
     inputRange: [0, 0.15, 0.7, 1],
     outputRange: [0, 1, 1, 0],
   });
+  // Percikan menyusut saat naik, seperti bara yang mendingin.
+  const scale = p.interpolate({ inputRange: [0, 1], outputRange: [1, 0.35] });
 
   return (
     <Animated.View
@@ -223,7 +258,7 @@ function Ember({
         borderRadius: spot.size / 2,
         backgroundColor: color,
         opacity,
-        transform: [{ translateX }, { translateY }],
+        transform: [{ translateX }, { translateY }, { scale }],
       }}
     />
   );
@@ -265,11 +300,13 @@ export function FlameIcon({ streak, size }: { streak: number; size: number }) {
         Animated.timing(flicker, {
           toValue: 1,
           duration: stage.flickerDuration,
+          easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
         Animated.timing(flicker, {
           toValue: 0,
           duration: stage.flickerDuration,
+          easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
       ]),
@@ -313,11 +350,16 @@ export function FlameIcon({ streak, size }: { streak: number; size: number }) {
               <Stop offset="55%" stopColor={stage.colors[1]} />
               <Stop offset="100%" stopColor={stage.colors[2]} />
             </LinearGradient>
+            <LinearGradient id={`${gradientId}-inner`} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor={stage.innerColor} />
+              <Stop offset="100%" stopColor={stage.colors[0]} />
+            </LinearGradient>
           </Defs>
           <Path d={FLAME_PATH} fill={`url(#${gradientId})`} />
-          {/* Lidah api dalam: api yang sama diperkecil ~55% di tengah. */}
+          {/* Lidah api dalam: api yang sama diperkecil ~55% di tengah,
+              bergradasi dari warna dalam ke warna tengah tahap. */}
           <G transform="translate(4.7, 5.2) scale(0.55)">
-            <Path d={FLAME_PATH} fill={stage.innerColor} opacity={0.9} />
+            <Path d={FLAME_PATH} fill={`url(#${gradientId}-inner)`} opacity={0.95} />
           </G>
         </Svg>
       </Animated.View>
@@ -371,10 +413,14 @@ export function FlameIcon({ streak, size }: { streak: number; size: number }) {
               <Stop offset="55%" stopColor={stage.colors[1]} />
               <Stop offset="100%" stopColor={stage.colors[2]} />
             </LinearGradient>
+            <LinearGradient id={`${gradientId}-inner`} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor={stage.innerColor} />
+              <Stop offset="100%" stopColor={stage.colors[0]} />
+            </LinearGradient>
           </Defs>
           <Path d={FLAME_PATH} fill={`url(#${gradientId})`} />
           <G transform="translate(4.7, 5.2) scale(0.55)">
-            <Path d={FLAME_PATH} fill={stage.innerColor} opacity={0.9} />
+            <Path d={FLAME_PATH} fill={`url(#${gradientId}-inner)`} opacity={0.95} />
           </G>
         </Svg>
       </Animated.View>
