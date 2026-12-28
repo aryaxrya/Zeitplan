@@ -32,6 +32,8 @@
  */
 
 import Constants from 'expo-constants';
+import { translate } from './i18n';
+import type { Language } from './i18n';
 
 export interface GoogleProfile {
   name: string;
@@ -138,20 +140,22 @@ export type GoogleSignInResult =
  * bila berhasil; bila gagal, kembalikan pesan error yang bisa
  * ditampilkan apa adanya.
  */
-export async function signInWithGoogleNative(): Promise<GoogleSignInResult> {
+export async function signInWithGoogleNative(
+  language: Language = 'id',
+): Promise<GoogleSignInResult> {
   const gs = loadNativeGoogleSignin();
   if (!gs) {
     return {
       ok: false,
       nativeUnavailable: true,
-      error: 'Login Google hanya bisa di aplikasi Zeitplan yang terpasang.',
+      error: translate(language, 'authError.nativeUnavailable'),
     };
   }
   const config = getGoogleConfig();
   if (!config.configured) {
     return {
       ok: false,
-      error: 'Login Google belum siap — Client ID masih kosong di app.json.',
+      error: translate(language, 'authError.notConfigured'),
     };
   }
   try {
@@ -162,15 +166,15 @@ export async function signInWithGoogleNative(): Promise<GoogleSignInResult> {
     }
     const hasPlay = await gs.hasPlayServices({ showPlayServicesUpdateDialog: true });
     if (!hasPlay) {
-      return { ok: false, error: 'Google Play Services tidak tersedia di HP ini.' };
+      return { ok: false, error: translate(language, 'authError.playServicesUnavailable') };
     }
     const res = await gs.signIn();
     if (res.type !== 'success' || !res.data) {
-      return { ok: false, cancelled: true, error: 'Login dibatalkan.' };
+      return { ok: false, cancelled: true, error: translate(language, 'authError.cancelled') };
     }
     const u = res.data.user;
     if (!u.id || !u.name) {
-      return { ok: false, error: 'Profil Google tidak lengkap.' };
+      return { ok: false, error: translate(language, 'authError.incompleteProfile') };
     }
     return {
       ok: true,
@@ -185,7 +189,9 @@ export async function signInWithGoogleNative(): Promise<GoogleSignInResult> {
     const msg = err instanceof Error ? err.message : '';
     return {
       ok: false,
-      error: msg ? `Login Google gagal: ${msg}` : 'Login Google gagal. Coba lagi.',
+      error: msg
+        ? translate(language, 'authError.failedWithMessage', { message: msg })
+        : translate(language, 'authError.failed'),
     };
   }
 }
