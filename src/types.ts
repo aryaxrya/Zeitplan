@@ -1,5 +1,15 @@
+import { translate } from './lib/i18n';
+import type { Language, TranslationKey } from './lib/i18n';
+import { lightenHex, normalizeHex, textOnColor } from './lib/theme';
+
 export type Priority = 'tinggi' | 'sedang' | 'rendah';
 
+/**
+ * Kategori BAWAAN (8). Sejak v2.1.8 pengguna juga bisa membuat
+ * kategori sendiri (lihat CustomCategory), jadi field `category`
+ * pada agenda/tugas bertipe string bebas: nama kategori bawaan ATAU
+ * nama kategori kustom. Nilai tersimpan tidak berubah untuk data lama.
+ */
 export type Category =
   | 'Kerja'
   | 'Freelance'
@@ -9,6 +19,57 @@ export type Category =
   | 'Komunitas'
   | 'Olahraga'
   | 'Liburan';
+
+export const BUILTIN_CATEGORIES: Category[] = [
+  'Kerja',
+  'Freelance',
+  'Belajar',
+  'Pribadi',
+  'Keluarga',
+  'Komunitas',
+  'Olahraga',
+  'Liburan',
+];
+
+/** Batas panjang nama kategori kustom (juga batas di tautan berbagi). */
+export const CUSTOM_CATEGORY_NAME_MAX = 30;
+
+/**
+ * Kategori buatan pengguna (v2.1.8): nama bebas + warna pilihan dari
+ * palet pastel jenuh. Tersimpan per-akun di state
+ * (`customCategories`), ikut file cadangan sebagai field opsional.
+ * Agenda/tugas merujuk kategori lewat NAMANYA, jadi menghapus
+ * kategori kustom tidak menghapus agenda/tugasnya — namanya tetap
+ * tampil dengan warna netral.
+ */
+export interface CustomCategory {
+  id: string;
+  name: string;
+  /** Hex warna kategori, mis. "#7C5CFF". */
+  color: string;
+}
+
+/** Pilihan warna pastel jenuh untuk kategori kustom. */
+export const CUSTOM_CATEGORY_COLORS: string[] = [
+  '#2B6BFF',
+  '#7C3AED',
+  '#F0508C',
+  '#12A594',
+  '#F59E0B',
+  '#EF4444',
+  '#0EA5E9',
+  '#DB2777',
+  '#059669',
+  '#EA580C',
+];
+
+/** Warna netral untuk kategori yang tidak dikenal (mis. kustom yang sudah dihapus). */
+export const NEUTRAL_CATEGORY_COLOR = '#64748B';
+export const NEUTRAL_CATEGORY_COLOR_DARK = '#94A3B8';
+
+export function isBuiltinCategory(name: string): name is Category {
+  return (BUILTIN_CATEGORIES as string[]).includes(name);
+}
 
 export const CATEGORY_COLORS: Record<Category, string> = {
   Kerja: '#2668E8',
@@ -43,21 +104,104 @@ export const CATEGORY_COLORS_DARK: Record<Category, string> = {
  * varian terang (CATEGORY_COLORS_DARK) — warna dasar (mis. Kerja
  * #2668E8, Belajar #059669) terlalu gelap di atas permukaan navy
  * sehingga nyaris tidak kelihatan (laporan arya 2026-12-08).
+ *
+ * Kategori kustom (v2.1.8): warnanya dari data `customCategories`
+ * (di mode gelap diterangkan secukupnya). Nama yang tidak dikenal —
+ * mis. kategori kustom yang sudah dihapus, atau kategori dari tautan
+ * berbagi orang lain — jatuh ke warna netral, namanya tetap tampil.
  */
-export function categoryColor(category: Category, isDark: boolean): string {
-  return isDark ? CATEGORY_COLORS_DARK[category] : CATEGORY_COLORS[category];
+export function categoryColor(
+  category: string,
+  isDark: boolean,
+  customCategories?: CustomCategory[],
+): string {
+  if (isBuiltinCategory(category)) {
+    return isDark ? CATEGORY_COLORS_DARK[category] : CATEGORY_COLORS[category];
+  }
+  const custom = customCategories?.find((c) => c.name === category);
+  if (custom) {
+    const hex = normalizeHex(custom.color) ?? NEUTRAL_CATEGORY_COLOR;
+    return isDark ? lightenHex(hex, 72) : hex;
+  }
+  return isDark ? NEUTRAL_CATEGORY_COLOR_DARK : NEUTRAL_CATEGORY_COLOR;
 }
 
 /**
  * Warna teks di atas tombol kategori yang TERPILIH (latar = warna
  * kategori). Kuning Pribadi (#FFC531) terlalu terang untuk teks putih,
- * jadi memakai teks navy; kategori lain tetap teks putih.
+ * jadi memakai teks navy; kategori bawaan lain tetap teks putih.
  * Di mode gelap, latar tombol memakai varian terang, jadi teksnya
- * selalu navy supaya terbaca.
+ * selalu navy supaya terbaca. Kategori kustom/netral: dipilih via
+ * kontras terhadap warna latarnya.
  */
-export function categoryOnColor(category: Category, isDark = false): string {
-  if (isDark) return '#03195b';
-  return category === 'Pribadi' ? '#03195b' : '#FFFFFF';
+export function categoryOnColor(
+  category: string,
+  isDark = false,
+  customCategories?: CustomCategory[],
+): string {
+  if (isBuiltinCategory(category)) {
+    if (isDark) return '#03195b';
+    return category === 'Pribadi' ? '#03195b' : '#FFFFFF';
+  }
+  return textOnColor(categoryColor(category, isDark, customCategories));
+}
+
+/** Satu pilihan kategori untuk form (bawaan + kustom, warna sudah ter-resolve). */
+export interface CategoryOption {
+  name: string;
+  /** Warna kategori untuk mode saat ini. */
+  color: string;
+  /** true bila kategori buatan pengguna. */
+  custom: boolean;
+  /** ID kategori kustom (untuk hapus); undefined untuk bawaan. */
+  customId?: string;
+}
+
+/** Daftar kategori gabungan untuk form: 8 bawaan lalu kustom pengguna. */
+export function categoryOptions(
+  customCategories: CustomCategory[] | undefined,
+  isDark: boolean,
+): CategoryOption[] {
+  const builtin = BUILTIN_CATEGORIES.map((name) => ({
+    name,
+    color: categoryColor(name, isDark),
+    custom: false,
+  }));
+  const custom = (customCategories ?? []).map((c) => ({
+    name: c.name,
+    color: categoryColor(c.name, isDark, customCategories),
+    custom: true,
+    customId: c.id,
+  }));
+  return [...builtin, ...custom];
+}
+
+/**
+ * Bersihkan daftar kategori kustom dari sumber tak tepercaya (file
+ * cadangan / data lama): item cacat dibuang, nama dipotong 30
+ * karakter, warna tidak valid diganti netral, nama ganda (termasuk
+ * menabrak kategori bawaan) dibuang. Maks. 50 kategori.
+ */
+export function sanitizeCustomCategories(raw: unknown): CustomCategory[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>(BUILTIN_CATEGORIES.map((c) => c.toLowerCase()));
+  const out: CustomCategory[] = [];
+  for (const item of raw) {
+    if (out.length >= 50) break;
+    if (!item || typeof item !== 'object') continue;
+    const x = item as Partial<CustomCategory>;
+    if (typeof x.id !== 'string' || x.id === '') continue;
+    if (typeof x.name !== 'string') continue;
+    const name = x.name.trim().slice(0, CUSTOM_CATEGORY_NAME_MAX);
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push({
+      id: x.id,
+      name,
+      color: normalizeHex(typeof x.color === 'string' ? x.color : null) ?? NEUTRAL_CATEGORY_COLOR,
+    });
+  }
+  return out;
 }
 
 /**
@@ -75,22 +219,33 @@ export type AgendaReminder =
   | '1d'
   | '1w';
 
-/** Label pilihan pengingat agenda — persis sesuai permintaan arya. */
-export const AGENDA_REMINDER_OPTIONS: { value: AgendaReminder; label: string }[] = [
-  { value: 'off', label: 'Matikan pengingat' },
-  { value: 'at-start', label: 'Saat agenda dimulai' },
-  { value: '5m', label: '5 menit sebelumnya' },
-  { value: '10m', label: '10 menit sebelumnya' },
-  { value: '30m', label: '30 menit sebelumnya' },
-  { value: '1h', label: '1 jam sebelumnya' },
-  { value: '1d', label: '1 hari sebelumnya' },
-  { value: '1w', label: '1 minggu sebelumnya' },
+/**
+ * Label pilihan pengingat agenda — persis sesuai permintaan arya.
+ * `labelKey` untuk tampilan dua bahasa (t(labelKey)); `label` (ID)
+ * dipertahankan untuk pemanggil lama yang belum beralih.
+ */
+export const AGENDA_REMINDER_OPTIONS: {
+  value: AgendaReminder;
+  label: string;
+  labelKey: TranslationKey;
+}[] = [
+  { value: 'off', label: 'Matikan pengingat', labelKey: 'reminder.off' },
+  { value: 'at-start', label: 'Saat agenda dimulai', labelKey: 'reminder.atStart' },
+  { value: '5m', label: '5 menit sebelumnya', labelKey: 'reminder.5m' },
+  { value: '10m', label: '10 menit sebelumnya', labelKey: 'reminder.10m' },
+  { value: '30m', label: '30 menit sebelumnya', labelKey: 'reminder.30m' },
+  { value: '1h', label: '1 jam sebelumnya', labelKey: 'reminder.1h' },
+  { value: '1d', label: '1 hari sebelumnya', labelKey: 'reminder.1d' },
+  { value: '1w', label: '1 minggu sebelumnya', labelKey: 'reminder.1w' },
 ];
 
 /** Label untuk satu nilai pengingat (fallback: '1 jam sebelumnya'). */
-export function agendaReminderLabel(reminder: AgendaReminder | undefined): string {
+export function agendaReminderLabel(
+  reminder: AgendaReminder | undefined,
+  language: Language = 'id',
+): string {
   const found = AGENDA_REMINDER_OPTIONS.find((o) => o.value === reminder);
-  return found ? found.label : '1 jam sebelumnya';
+  return translate(language, found ? found.labelKey : 'reminder.1h');
 }
 
 /**
@@ -123,7 +278,8 @@ export function agendaReminderMinutes(reminder: AgendaReminder | undefined): num
 export interface AgendaItem {
   id: string;
   title: string;
-  category: Category;
+  /** Nama kategori bawaan atau kustom (v2.1.8). */
+  category: string;
   /** 0 = Senin, 1 = Selasa, ... 6 = Minggu */
   day: number;
   start: string; // "HH:MM"
@@ -164,7 +320,8 @@ export interface TaskItem {
   id: string;
   title: string;
   project: string;
-  category: Category;
+  /** Nama kategori bawaan atau kustom (v2.1.8). */
+  category: string;
   /** Tanggal deadline "YYYY-MM-DD" */
   deadline: string;
   /** Jam deadline "HH:MM" */
@@ -307,6 +464,11 @@ export interface ZeitplanState {
    * dianggap true (perilaku lama).
    */
   showStreakOnHome?: boolean;
+  /**
+   * Kategori buatan pengguna (v2.1.8), per-akun. undefined pada data
+   * lama dianggap [] (lihat withSharingDefaults di store.tsx).
+   */
+  customCategories?: CustomCategory[];
 }
 
 /**
