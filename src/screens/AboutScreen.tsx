@@ -1,12 +1,12 @@
 import React, { useRef, useState } from 'react';
 import { Alert, Image, Linking, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
-import { Camera, ChevronRight, Download, HandHeart, Scale, Send, Share2, Music2 } from 'lucide-react-native';
+import { Camera, ChevronRight, Download, HandHeart, RefreshCw, Scale, Send, Share2, Music2, Sparkles } from 'lucide-react-native';
 import { useTheme, useZeitplan } from '../lib/store';
 import { getAppVersion, compareVersions } from '../lib/appVersion';
 import { errorMessage, isNativeModuleMissingError, saveImageToGallery, shareImage } from '../lib/saveImage';
 import { notifyUpdateAvailable } from '../lib/notifications';
-import { BLUE, Card, CenteredModal, FONT, OwlImage, SubPageHeader } from '../components/ui';
+import { Card, CenteredModal, FONT, IconChip, OwlImage, PrimaryButton, SubPageHeader } from '../components/ui';
 
 /** Gambar QRIS Traktir admin (assets/qris-traktir.jpg, sudah dikecilkan). */
 const QRIS_IMAGE = require('../../assets/qris-traktir.jpg');
@@ -22,7 +22,7 @@ export default function AboutScreen({
   onBack: () => void;
   onOpenLicenses: () => void;
 }) {
-  const { account, setUpdateNotifications } = useZeitplan();
+  const { account, setUpdateNotifications, t, language } = useZeitplan();
   const { theme } = useTheme();
   const [traktirOpen, setTraktirOpen] = useState(false);
   // State proses DIPISAH per tombol (revisi v2.1.2): sebelumnya SATU
@@ -60,11 +60,11 @@ export default function AboutScreen({
     } catch (err) {
       if (isNativeModuleMissingError(err)) {
         Alert.alert(
-          'QRIS belum bisa disimpan di sini',
-          'Penangkapan gambar tidak tersedia di perangkat ini. Coba lagi nanti.',
+          t('about.qrisCaptureUnavailableTitle'),
+          t('about.captureUnavailableMessage'),
         );
       } else {
-        Alert.alert('Gagal menangkap QRIS', `${errorMessage(err)} Coba lagi.`);
+        Alert.alert(t('about.qrisCaptureFailedTitle'), t('about.errorTryAgain', { error: errorMessage(err, language) }));
       }
       return null;
     }
@@ -77,30 +77,30 @@ export default function AboutScreen({
     try {
       const uri = await captureQris();
       if (!uri) return;
-      const res = await saveImageToGallery(uri);
+      const res = await saveImageToGallery(uri, language);
       if (res.ok) {
-        Alert.alert('QRIS tersimpan', 'Gambar QRIS tersimpan di galeri sebagai file PNG.');
+        Alert.alert(t('about.qrisSavedTitle'), t('about.qrisSavedMessage'));
         return;
       }
       if (res.reason === 'permission') {
         Alert.alert(
-          'Izin galeri dibutuhkan',
-          'Izinkan Zeitplan mengakses galeri supaya QRIS bisa disimpan.',
+          t('about.galleryPermissionTitle'),
+          t('about.qrisGalleryPermissionMessage'),
         );
         return;
       }
       Alert.alert(
-        'Gagal menyimpan',
-        `QRIS tidak bisa disimpan.${res.error ? ` (${res.error})` : ''} Coba lagi, atau bagikan saja.`,
+        t('about.saveFailedTitle'),
+        t('about.qrisSaveFailedMessage', { detail: res.error ? ` (${res.error})` : '' }),
         [
-          { text: 'Tutup', style: 'cancel' },
+          { text: t('common.close'), style: 'cancel' },
           {
-            text: 'Bagikan',
+            text: t('common.share'),
             onPress: () => {
               void (async () => {
-                const r = await shareImage(uri, 'Bagikan QRIS Zeitplan');
+                const r = await shareImage(uri, t('about.shareQrisTitle'), language);
                 if (!r.ok) {
-                  Alert.alert('Gagal membagikan', `${r.error ?? 'QRIS tidak bisa dibagikan.'} Coba lagi.`);
+                  Alert.alert(t('about.shareFailedTitle'), t('about.errorTryAgain', { error: r.error ?? t('about.qrisShareFailedFallback') }));
                 }
               })();
             },
@@ -108,7 +108,7 @@ export default function AboutScreen({
         ],
       );
     } catch (err) {
-      Alert.alert('Gagal menyimpan', `QRIS tidak bisa disimpan. (${errorMessage(err)}) Coba lagi.`);
+      Alert.alert(t('about.saveFailedTitle'), t('about.qrisSaveFailedErrorMessage', { error: errorMessage(err, language) }));
     } finally {
       setSaveBusy(false);
     }
@@ -120,12 +120,12 @@ export default function AboutScreen({
     try {
       const uri = await captureQris();
       if (!uri) return;
-      const res = await shareImage(uri, 'Bagikan QRIS Zeitplan');
+      const res = await shareImage(uri, t('about.shareQrisTitle'), language);
       if (!res.ok) {
-        Alert.alert('Gagal membagikan', `${res.error ?? 'QRIS tidak bisa dibagikan.'} Coba lagi.`);
+        Alert.alert(t('about.shareFailedTitle'), t('about.errorTryAgain', { error: res.error ?? t('about.qrisShareFailedFallback') }));
       }
     } catch (err) {
-      Alert.alert('Gagal membagikan', `QRIS tidak bisa dibagikan. (${errorMessage(err)}) Coba lagi.`);
+      Alert.alert(t('about.shareFailedTitle'), t('about.qrisShareFailedErrorMessage', { error: errorMessage(err, language) }));
     } finally {
       setShareBusy(false);
     }
@@ -154,12 +154,20 @@ export default function AboutScreen({
           // ini, setelah versi baru di-push, HP bisa menerima app.json
           // lama dan mengira sudah versi terbaru.
           const res = await fetch(
-            `https://raw.githubusercontent.com/aryadana1003-dotcom/Zeitplan/main/app.json?t=${Date.now()}`,
+            `https://raw.githubusercontent.com/aryaxrya/Zeitplan/main/app.json?t=${Date.now()}`,
             { signal: ctrl.signal },
           );
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const remote = (await res.json()) as { version?: unknown };
-          const latest = typeof remote.version === 'string' ? remote.version : '';
+          const remote = (await res.json()) as {
+            version?: unknown;
+            expo?: { version?: unknown };
+          };
+          const latest =
+            typeof remote.expo?.version === 'string'
+              ? remote.expo.version
+              : typeof remote.version === 'string'
+                ? remote.version
+                : '';
           if (!latest) throw new Error('Versi tidak ditemukan.');
           return latest;
         } finally {
@@ -178,29 +186,29 @@ export default function AboutScreen({
         // halaman unduh, bukan sekadar menyuruh pengguna membuka situs
         // sendiri (revisi v2.1.4 — "Periksa pembaruan disesuaikan lagi").
         Alert.alert(
-          'Pembaruan tersedia',
-          `Zeitplan v${latest} sudah tersedia (kamu memakai v${current || '—'}).`,
+          t('about.updateAvailableTitle'),
+          t('about.updateAvailableMessage', { latest, current: current || '—' }),
           [
-            { text: 'Nanti', style: 'cancel' },
+            { text: t('about.later'), style: 'cancel' },
             {
-              text: 'Unduh',
-              onPress: () => openLink('https://www.zeitplan.my.id', 'halaman unduh Zeitplan'),
+              text: t('common.download'),
+              onPress: () => openLink('https://www.zeitplan.my.id', t('about.downloadPageLabel')),
             },
           ],
         );
         if (account?.updateNotifications) {
-          void notifyUpdateAvailable(latest);
+          void notifyUpdateAvailable(latest, language);
         }
       } else {
         Alert.alert(
-          'Sudah versi terbaru',
-          `Zeitplan sudah versi terbaru (${current || '—'}).`,
+          t('about.upToDateTitle'),
+          t('about.upToDateMessage', { version: current || '—' }),
         );
       }
     } catch {
       Alert.alert(
-        'Tidak bisa memeriksa pembaruan',
-        'Periksa koneksi internetmu lalu coba lagi.',
+        t('about.checkUpdateFailedTitle'),
+        t('about.checkUpdateFailedMessage'),
       );
     } finally {
       setCheckingUpdate(false);
@@ -209,58 +217,59 @@ export default function AboutScreen({
 
   const openLink = (url: string, label: string) => {
     Linking.openURL(url).catch(() =>
-      Alert.alert('Tidak bisa membuka tautan', `Tautan ${label} tidak bisa dibuka dari HP ini.`),
+      Alert.alert(t('about.openLinkFailedTitle'), t('about.openLinkFailedMessage', { label })),
     );
   };
 
   return (
     <View style={styles.root}>
-      <SubPageHeader title="Tentang Zeitplan" onBack={onBack} />
+      <SubPageHeader title={t('about.title')} onBack={onBack} />
       <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
-          <OwlImage size={56} />
+          <OwlImage size={72} />
           <Text style={[styles.appName, { color: theme.text }]}>Zeitplan</Text>
-          <Text style={[styles.version, { color: theme.muted }]}>Versi {appVersion || '—'} · Lisensi MIT</Text>
+          <Text style={[styles.version, { color: theme.muted }]}>{t('about.versionLine', { version: appVersion || '—' })}</Text>
           <Text style={[styles.desc, { color: theme.muted }]}>
-            Zeitplan (bahasa Jerman: jadwal) — aplikasi produktivitas untuk
-            jadwal, tugas, catatan, proyek, dan rencana dalam satu tempat.
-            Gratis, tanpa iklan, tanpa langganan. Logo: Mister Owl.
+            {t('about.description')}
           </Text>
         </View>
 
         <Card style={styles.card}>
           <TouchableOpacity style={styles.row} onPress={checkUpdate} disabled={checkingUpdate}>
+            <IconChip icon={RefreshCw} tone="green" size={44} />
             <View style={{ flex: 1 }}>
-              <Text style={[styles.rowLabel, { color: theme.text }]}>Periksa pembaruan</Text>
+              <Text style={[styles.rowLabel, { color: theme.text }]}>{t('about.checkUpdate')}</Text>
               <Text style={[styles.rowDesc, { color: theme.muted }]}>
-                {checkingUpdate ? 'Memeriksa…' : `Versi terpasang: ${appVersion || '—'}`}
+                {checkingUpdate ? t('about.checking') : t('about.installedVersion', { version: appVersion || '—' })}
               </Text>
             </View>
             <ChevronRight size={18} color={theme.muted} />
           </TouchableOpacity>
           <View style={[styles.divider, { backgroundColor: theme.border }]} />
           <View style={styles.row}>
+            <IconChip icon={Sparkles} tone="yellow" size={44} />
             <View style={{ flex: 1 }}>
-              <Text style={[styles.rowLabel, { color: theme.text }]}>Notifikasi pembaruan</Text>
+              <Text style={[styles.rowLabel, { color: theme.text }]}>{t('about.updateNotifications')}</Text>
               <Text style={[styles.rowDesc, { color: theme.muted }]}>
-                Beri tahu aku saat ada versi baru
+                {t('about.updateNotificationsDesc')}
               </Text>
             </View>
             <Switch
+              accessibilityLabel={t('about.updateNotifications')}
               value={account?.updateNotifications ?? false}
               onValueChange={setUpdateNotifications}
-              trackColor={{ false: theme.border, true: BLUE }}
+              trackColor={{ false: theme.border, true: theme.accentSolid }}
             />
           </View>
         </Card>
 
         <Card style={styles.card}>
-          <Text style={[styles.sectionLabel, { color: theme.text }]}>Pengembang</Text>
+          <Text style={[styles.sectionLabel, { color: theme.text }]}>{t('about.developer')}</Text>
           <Text style={[styles.body, { color: theme.muted }]}>ARYAXRYA</Text>
           <TouchableOpacity
             style={styles.socialRow}
             onPress={() => openLink('https://t.me/aryaxdevz', 'Telegram')}>
-            <Send size={18} color={theme.accent} />
+            <IconChip icon={Send} tone="blue" size={40} />
             <Text style={[styles.socialText, { color: theme.text }]}>Telegram: t.me/aryaxdevz</Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -268,7 +277,7 @@ export default function AboutScreen({
             onPress={() =>
               openLink('https://www.instagram.com/aryaxrya?dmpr=Y2huMzd6eHYwNmVi', 'Instagram')
             }>
-            <Camera size={18} color={theme.accent} />
+            <IconChip icon={Camera} tone="pink" size={40} />
             <Text style={[styles.socialText, { color: theme.text }]}>Instagram: @aryaxrya</Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -276,19 +285,20 @@ export default function AboutScreen({
             onPress={() =>
               openLink('https://www.tiktok.com/@aryaxrya?_r=1&_t=ZS-9C1eVlnlpJq', 'TikTok')
             }>
-            <Music2 size={18} color={theme.accent} />
+            <IconChip icon={Music2} tone="purple" size={40} />
             <Text style={[styles.socialText, { color: theme.text }]}>TikTok: @aryaxrya</Text>
           </TouchableOpacity>
         </Card>
 
-        <TouchableOpacity
-          style={[styles.traktirButton, { backgroundColor: BLUE }]}
-          onPress={() => setTraktirOpen(true)}>
-          <HandHeart size={18} color="#fff" />
-          <Text style={styles.traktirText}>Traktir admin</Text>
-        </TouchableOpacity>
+        <View style={{ marginTop: 16 }}>
+          <PrimaryButton
+            label={t('about.treatAdmin')}
+            icon={<HandHeart size={18} color={theme.onAccent} />}
+            onPress={() => setTraktirOpen(true)}
+          />
+        </View>
         <Text style={[styles.traktirNote, { color: theme.muted }]}>
-          Dukung pengembangan Zeitplan lewat QRIS.
+          {t('about.treatNote')}
         </Text>
 
         {/* Pop-up Traktir: QRIS + merchant + simpan/bagikan */}
@@ -303,21 +313,21 @@ export default function AboutScreen({
                 Revisi v2.1.5: di mode gelap, theme.text putih di atas kartu
                 putih membuat "Dukung Zeitplan" dan "ARYADANA" tidak
                 kelihatan, dan petunjuknya hampir tidak terbaca. */}
-            <Text style={[styles.qrisTitle, { color: '#03195B' }]}>Dukung Zeitplan</Text>
+            <Text style={[styles.qrisTitle, { color: '#03195B' }]}>{t('about.supportZeitplan')}</Text>
             <Image source={QRIS_IMAGE} style={styles.qrisImage} resizeMode="contain" />
             <Text style={[styles.qrisMerchant, { color: '#03195B' }]}>ARYADANA</Text>
             <Text style={[styles.qrisHint, { color: '#4B5E80' }]}>
-              Pindai dengan e-wallet atau m-banking, nominal bebas.
+              {t('about.qrisHint')}
             </Text>
           </View>
           <View style={styles.qrisActions}>
             <TouchableOpacity
-              style={[styles.qrisButton, { backgroundColor: BLUE }]}
+              style={[styles.qrisButton, { backgroundColor: theme.accentSolid }]}
               onPress={saveQris}
               disabled={saveBusy || shareBusy}>
-              <Download size={16} color="#fff" />
-              <Text style={styles.qrisButtonText}>
-                {saveBusy ? 'Menyimpan…' : 'Simpan QRIS'}
+              <Download size={16} color={theme.onAccent} />
+              <Text style={[styles.qrisButtonText, { color: theme.onAccent }]}>
+                {saveBusy ? t('about.saving') : t('about.saveQris')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -326,7 +336,7 @@ export default function AboutScreen({
               disabled={saveBusy || shareBusy}>
               <Share2 size={16} color={theme.text} />
               <Text style={[styles.qrisButtonText, { color: theme.text }]}>
-                {shareBusy ? 'Memproses…' : 'Bagikan'}
+                {shareBusy ? t('about.processing') : t('common.share')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -334,11 +344,11 @@ export default function AboutScreen({
 
         <Card style={styles.card}>
           <TouchableOpacity style={styles.row} onPress={onOpenLicenses}>
-            <Scale size={20} color={theme.accent} />
+            <IconChip icon={Scale} tone="purple" size={44} />
             <View style={{ flex: 1 }}>
-              <Text style={[styles.rowLabel, { color: theme.text }]}>Lisensi sumber terbuka</Text>
+              <Text style={[styles.rowLabel, { color: theme.text }]}>{t('licenses.title')}</Text>
               <Text style={[styles.rowDesc, { color: theme.muted }]}>
-                Pustaka, font, dan ikon yang dipakai Zeitplan
+                {t('about.licensesDesc')}
               </Text>
             </View>
             <ChevronRight size={18} color={theme.muted} />
@@ -354,28 +364,18 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   scroll: { flex: 1, paddingHorizontal: 16 },
   hero: { alignItems: 'center', marginTop: 8 },
-  appName: { fontSize: 22, fontFamily: FONT.bold, marginTop: 10 },
+  appName: { fontSize: 24, fontFamily: FONT.extraBold, letterSpacing: -0.4, marginTop: 12 },
   version: { fontFamily: FONT.regular, fontSize: 13, marginTop: 2 },
   desc: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 19, marginTop: 10, textAlign: 'center' },
-  card: { marginTop: 16 },
-  row: { alignItems: 'center', flexDirection: 'row', gap: 10, paddingVertical: 4 },
+  card: { marginTop: 14 },
+  row: { alignItems: 'center', flexDirection: 'row', gap: 12, paddingVertical: 4 },
   rowLabel: { fontFamily: FONT.bold, fontSize: 14 },
   rowDesc: { fontFamily: FONT.regular, fontSize: 12, marginTop: 2 },
   divider: { height: 1, marginVertical: 8 },
-  sectionLabel: { fontSize: 15, fontFamily: FONT.bold, marginBottom: 6 },
+  sectionLabel: { fontSize: 16, fontFamily: FONT.extraBold, marginBottom: 6 },
   body: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 19 },
-  socialRow: { alignItems: 'center', flexDirection: 'row', gap: 8, marginTop: 12 },
+  socialRow: { alignItems: 'center', flexDirection: 'row', gap: 12, marginTop: 12 },
   socialText: { fontFamily: FONT.bold, fontSize: 13 },
-  traktirButton: {
-    alignItems: 'center',
-    borderRadius: 12,
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'center',
-    marginTop: 16,
-    paddingVertical: 13,
-  },
-  traktirText: { color: '#fff', fontSize: 15, fontFamily: FONT.bold },
   traktirNote: { fontFamily: FONT.regular, fontSize: 12, marginTop: 8, textAlign: 'center' },
   qrisShot: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 12 },
   qrisTitle: { fontSize: 18, fontFamily: FONT.bold, marginBottom: 12, textAlign: 'center' },
@@ -385,12 +385,12 @@ const styles = StyleSheet.create({
   qrisActions: { flexDirection: 'row', gap: 10, marginTop: 16 },
   qrisButton: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 16,
     flex: 1,
     flexDirection: 'row',
     gap: 6,
     justifyContent: 'center',
     paddingVertical: 12,
   },
-  qrisButtonText: { color: '#fff', fontFamily: FONT.bold, fontSize: 14 },
+  qrisButtonText: { fontFamily: FONT.bold, fontSize: 14 },
 });
