@@ -1,7 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  Dimensions,
+  useWindowDimensions,
   FlatList,
   ScrollView,
   StyleSheet,
@@ -11,19 +11,24 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { captureRef } from 'react-native-view-shot';
 import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
+  MapPin,
   Plus,
+  StickyNote,
   Table2,
   Trash2,
   Users,
 } from 'lucide-react-native';
-import { CATEGORIES, useTheme, useZeitplan } from '../lib/store';
+import { useTheme, useZeitplan } from '../lib/store';
+import { categoryLabel, priorityLabel } from '../lib/i18n';
 import { errorMessage, isNativeModuleMissingError, saveImageToGallery, shareImage } from '../lib/saveImage';
 import { exportScheduleToExcel, type ExcelScheduleRow } from '../lib/excelExport';
 import { agendasOnDate, agendasOnWeekdayThisWeek } from '../lib/agenda';
@@ -39,28 +44,28 @@ import {
   todayKey,
   todayWeekday,
 } from '../lib/dates';
-import { AGENDA_REMINDER_OPTIONS, categoryColor, categoryOnColor } from '../types';
-import type { AgendaItem, AgendaReminder, Category } from '../types';
+import { AGENDA_REMINDER_OPTIONS, categoryColor } from '../types';
+import type { AgendaItem, AgendaReminder } from '../types';
 import {
   FONT,
+  // BLUE/BLUE_LIGHT HANYA untuk header tabel mingguan yang ditangkap
+  // sebagai PNG (palet terang tetap) — seluruh layar lain memakai tema.
   BLUE,
   BLUE_LIGHT,
   Card,
   CategoryChip,
   CenteredModal,
   EmptyState,
+  IconChip,
   PrimaryButton,
   PriorityBadge,
   SectionTitle,
   TAB_BAR_CLEARANCE,
+  categoryTone,
 } from '../components/ui';
 import { TimeField } from '../components/pickers';
+import CategoryPicker from '../components/CategoryPicker';
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
-/** Lebar satu halaman bulan = lebar layar − padding root (16×2) −
-// padding kartu kalender (16×2). Dulu memakai SCREEN_WIDTH − 32
-// sehingga kolom terakhir (Minggu) terpotong di tepi kanan. */
-const MONTH_WIDTH = SCREEN_WIDTH - 64;
 
 interface MonthItem {
   year: number;
@@ -80,6 +85,11 @@ function buildMonths(): MonthItem[] {
 const MONTHS_ID = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+const MONTHS_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
 /**
@@ -111,7 +121,10 @@ const TABLE_WIDTH = 800;
 
 export default function ScheduleScreen({
   onOpenSharing,
+  onScroll,
 }: {
+  /** Sinyal scroll ke Shell untuk navbar interaktif (menyusut saat scroll). */
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   /**
    * Dipanggil saat pengguna memilih salah satu pilihan di pop-up
    * "Jadwal bersama" — Shell (App.tsx) membuka halaman berbagi
@@ -119,8 +132,15 @@ export default function ScheduleScreen({
    */
   onOpenSharing?: (view: 'mine' | 'imported') => void;
 }) {
-  const { state, addAgenda, updateAgenda, deleteAgenda } = useZeitplan();
+  const { state, addAgenda, updateAgenda, deleteAgenda, t, language } = useZeitplan();
   const { theme, isDark } = useTheme();
+  const { width: screenWidth } = useWindowDimensions();
+  const MONTH_WIDTH = Math.max(240, screenWidth - 64);
+  const [today, setToday] = useState(todayKey());
+  useEffect(() => {
+    const timer = setInterval(() => setToday(todayKey()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
   const [selectedDay, setSelectedDay] = useState<number>(todayWeekday());
   const [agendaModal, setAgendaModal] = useState<{
     dateKey: string | null;
@@ -145,7 +165,7 @@ export default function ScheduleScreen({
   const [title, setTitle] = useState('');
   const [start, setStart] = useState('09:00');
   const [end, setEnd] = useState('10:00');
-  const [category, setCategory] = useState<Category>('Kerja');
+  const [category, setCategory] = useState<string>('Kerja');
   /**
    * Pesan agenda (opsional) + pengingat notifikasi per-agenda
    * (revisi v2.1.3, permintaan arya item 5). Default pengingat:
@@ -204,7 +224,7 @@ export default function ScheduleScreen({
   const [selectedDate, setSelectedDate] = useState<string>(todayKey());
   const [monthIndex, setMonthIndex] = useState(6);
 
-  const months = useMemo(buildMonths, []);
+  const months = useMemo(buildMonths, [today]);
   const monthListRef = useRef<FlatList<MonthItem> | null>(null);
 
   // Daftar agenda hari yang dipilih (minggu ini): agenda bertanggal
@@ -230,8 +250,6 @@ export default function ScheduleScreen({
     agendasOnDate(state.agenda, dateKey).sort(
       (a, b) => timeToMinutes(a.start) - timeToMinutes(b.start),
     );
-
-  const hasAgendaOn = (dateKey: string): boolean => agendasOnDateFor(dateKey).length > 0;
 
   const openAgendaForDay = (day: number) => {
     setTitle('');
@@ -260,7 +278,7 @@ export default function ScheduleScreen({
   };
 
   /** Buka pop-up dalam mode EDIT dengan field terisi data lama. */
-  const openEditAgenda = (a: AgendaItem) => {
+  const openEditAgenda = (a: AgendaItem, contextDate?: string | null) => {
     setTitle(a.title);
     setLocation(a.location ?? '');
     setNote(a.note ?? '');
@@ -270,7 +288,7 @@ export default function ScheduleScreen({
     setCategory(a.category);
     // Agenda berulang (tanpa tanggal) -> toggle menyala; bertanggal -> mati.
     setApplyToAll(!a.date);
-    setAgendaModal({ dateKey: a.date ?? null, day: a.day, editId: a.id });
+    setAgendaModal({ dateKey: a.date ?? contextDate ?? null, day: a.day, editId: a.id });
   };
 
   /** Ketuk tanggal: tandai sebagai tanggal terpilih, lalu tampilkan
@@ -281,9 +299,13 @@ export default function ScheduleScreen({
   };
 
   const submitAgenda = () => {
-    if (!title.trim() || !agendaModal) return;
+    if (!agendaModal) return;
+    if (!title.trim()) {
+      Alert.alert(t('schedule.titleRequiredTitle'), t('schedule.titleRequiredMessage'));
+      return;
+    }
     if (timeToMinutes(end) <= timeToMinutes(start)) {
-      Alert.alert('Jam tidak valid', 'Jam selesai harus setelah jam mulai.');
+      Alert.alert(t('schedule.invalidTimeTitle'), t('schedule.invalidTimeMessage'));
       return;
     }
     // Tanggal agenda mengikuti toggle "semua hari yang sama":
@@ -353,7 +375,7 @@ export default function ScheduleScreen({
   const downloadTablePng = async () => {
     if (!tableShotRef.current) return;
     if (tableHeightRef.current <= 0) {
-      Alert.alert('Tabel belum siap', 'Tunggu sebentar lalu coba unduh lagi.');
+      Alert.alert(t('schedule.tableNotReadyTitle'), t('schedule.tableNotReadyMessage'));
       return;
     }
     setPngBusy(true);
@@ -364,20 +386,20 @@ export default function ScheduleScreen({
         width: pngWidth,
         height: Math.round((pngWidth * tableHeightRef.current) / TABLE_WIDTH),
       });
-      const result = await saveImageToGallery(uri);
+      const result = await saveImageToGallery(uri, language);
       if (result.ok) {
         Alert.alert(
-          'Tabel tersimpan',
-          `Tabel mingguan (${pngWidth} px) tersimpan di galeri.`,
+          t('schedule.tableSavedTitle'),
+          t('schedule.tableSavedMessage', { width: pngWidth }),
           [
-            { text: 'Tutup', style: 'cancel' },
+            { text: t('common.close'), style: 'cancel' },
             {
-              text: 'Bagikan',
+              text: t('schedule.share'),
               onPress: () => {
                 void (async () => {
-                  const r = await shareImage(uri, 'Bagikan tabel mingguan');
+                  const r = await shareImage(uri, t('schedule.shareWeeklyTable'), language);
                   if (!r.ok) {
-                    Alert.alert('Gagal membagikan', `${r.error ?? 'Tabel tidak bisa dibagikan.'} Coba lagi.`);
+                    Alert.alert(t('schedule.shareFailedTitle'), t('schedule.errorTryAgain', { error: r.error ?? t('schedule.tableShareFailed') }));
                   }
                 })();
               },
@@ -388,30 +410,32 @@ export default function ScheduleScreen({
       }
       if (result.reason === 'permission') {
         Alert.alert(
-          'Izin galeri dibutuhkan',
-          'Izinkan Zeitplan mengakses galeri supaya tabel bisa disimpan sebagai PNG.',
+          t('schedule.galleryPermissionTitle'),
+          t('schedule.galleryPermissionMessage'),
         );
         return;
       }
       if (result.reason === 'unavailable') {
         Alert.alert(
-          'Unduh PNG belum bisa di sini',
-          'Penangkapan gambar tidak tersedia di perangkat ini. Coba lagi nanti.',
+          t('schedule.pngUnavailableTitle'),
+          t('schedule.pngUnavailableMessage'),
         );
         return;
       }
       Alert.alert(
-        'Gagal menyimpan',
-        `Tabel tidak bisa disimpan.${result.error ? ` (${result.error})` : ''} Coba lagi, atau bagikan saja.`,
+        t('schedule.saveFailedTitle'),
+        result.error
+          ? t('schedule.saveFailedMessageWithError', { error: result.error })
+          : t('schedule.saveFailedMessage'),
         [
-          { text: 'Tutup', style: 'cancel' },
+          { text: t('common.close'), style: 'cancel' },
           {
-            text: 'Bagikan',
+            text: t('schedule.share'),
             onPress: () => {
               void (async () => {
-                const r = await shareImage(uri, 'Bagikan tabel mingguan');
+                const r = await shareImage(uri, t('schedule.shareWeeklyTable'), language);
                 if (!r.ok) {
-                  Alert.alert('Gagal membagikan', `${r.error ?? 'Tabel tidak bisa dibagikan.'} Coba lagi.`);
+                  Alert.alert(t('schedule.shareFailedTitle'), t('schedule.errorTryAgain', { error: r.error ?? t('schedule.tableShareFailed') }));
                 }
               })();
             },
@@ -421,11 +445,11 @@ export default function ScheduleScreen({
     } catch (err) {
       if (isNativeModuleMissingError(err)) {
         Alert.alert(
-          'Unduh PNG belum bisa di sini',
-          'Penangkapan gambar tidak tersedia di perangkat ini. Coba lagi nanti.',
+          t('schedule.pngUnavailableTitle'),
+          t('schedule.pngUnavailableMessage'),
         );
       } else {
-        Alert.alert('Gagal mengunduh', `Tabel tidak bisa ditangkap. (${errorMessage(err)}) Coba lagi.`);
+        Alert.alert(t('schedule.downloadFailedTitle'), t('schedule.downloadFailedMessage', { error: errorMessage(err, language) }));
       }
     } finally {
       setPngBusy(false);
@@ -444,19 +468,19 @@ export default function ScheduleScreen({
       for (const row of weekRows) {
         for (const item of row.items) {
           excelRows.push({
-            date: `${dayNameShort(row.day)} ${formatDateShort(row.dateKey)}`,
+            date: `${dayNameShort(row.day, language)} ${formatDateShort(row.dateKey, language)}`,
             time: item.time,
             title: item.title,
             location: item.location,
             message: item.message,
-            priority: item.priority ?? '—',
+            priority: item.priority ? priorityLabel(language, item.priority as 'tinggi' | 'sedang' | 'rendah') : '—',
             status: item.status,
           });
         }
       }
-      const result = await exportScheduleToExcel(excelRows, 'Tabel Mingguan');
+      const result = await exportScheduleToExcel(excelRows, t('schedule.weeklyTableExcelTitle'), language);
       if (!result.ok) {
-        Alert.alert('Gagal mengunduh Excel', `${result.error ?? 'Tabel tidak bisa dibuat.'} Coba lagi.`);
+        Alert.alert(t('schedule.excelFailedTitle'), t('schedule.errorTryAgain', { error: result.error ?? t('schedule.excelCreateFailed') }));
       }
     } finally {
       setExcelBusy(false);
@@ -465,9 +489,9 @@ export default function ScheduleScreen({
 
   // Minggu ini (Senin-Minggu) untuk tabel mingguan.
   const weekDays = useMemo(() => {
-    const monday = addDaysKey(todayKey(), -todayWeekday());
+    const monday = addDaysKey(today, -todayWeekday());
     return Array.from({ length: 7 }, (_, i) => addDaysKey(monday, i));
-  }, []);
+  }, [today]);
 
   const weekRows = useMemo(() => {
     return weekDays.map((dateKey) => {
@@ -482,22 +506,22 @@ export default function ScheduleScreen({
           title: a.title,
           category: a.category,
           priority: null as string | null,
-          status: 'Terjadwal',
+          status: t('schedule.statusScheduled'),
           done: false,
           location: a.location ?? '',
           message: a.note ?? '',
         }));
       const taskRows = state.tasks
-        .filter((t) => t.deadline === dateKey)
-        .map((t) => ({
-          id: `t-${t.id}`,
-          time: t.time,
-          timeSort: timeToMinutes(t.time),
-          title: t.title,
-          category: t.category,
-          priority: t.priority,
-          status: t.done ? 'Selesai' : dateKey < todayKey() ? 'Terlewat' : 'Belum',
-          done: t.done,
+        .filter((task) => task.deadline === dateKey)
+        .map((task) => ({
+          id: `t-${task.id}`,
+          time: task.time,
+          timeSort: timeToMinutes(task.time),
+          title: task.title,
+          category: task.category,
+          priority: task.priority,
+          status: task.done ? t('common.done') : dateKey < todayKey() ? t('schedule.statusOverdue') : t('schedule.statusPending'),
+          done: task.done,
           // Tugas tidak punya lokasi/pesan — tampil "—" di tabel & Excel.
           location: '',
           message: '',
@@ -505,7 +529,7 @@ export default function ScheduleScreen({
       const items = [...agendaRows, ...taskRows].sort((a, b) => a.timeSort - b.timeSort);
       return { dateKey, day, items };
     });
-  }, [weekDays, state.agenda, state.tasks]);
+  }, [weekDays, state.agenda, state.tasks, t]);
 
   const renderMonth = ({ item }: { item: MonthItem }) => {
     const { year, month } = item;
@@ -533,42 +557,69 @@ export default function ScheduleScreen({
     return (
       <View style={{ width: MONTH_WIDTH }}>
         <View style={styles.monthGrid}>
-          {['S', 'S', 'R', 'K', 'J', 'S', 'M'].map((d, i) => (
-            <Text key={i} style={[styles.calHead, { color: theme.muted }]}>{d}</Text>
+          {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+            <Text key={i} style={[styles.calHead, { color: theme.muted }]}>{dayNameShort(i, language).slice(0, 1)}</Text>
           ))}
           {cells.map((cell) => {
             const { day, key, inMonth } = cell;
             const hasTask = taskDates.has(key);
-            const hasAgenda = hasAgendaOn(key);
             const isTodayCell = key === todayKey();
             const isSelected = key === selectedDate;
+            // Titik agenda memakai warna kategori (maks. 3 kategori
+            // berbeda) supaya jenis agenda terbaca dari kalender.
+            const agendaDotColors = [
+              ...new Set(
+                agendasOnDateFor(key).map((a) => categoryColor(a.category, isDark, state.customCategories)),
+              ),
+            ].slice(0, 3);
             return (
               <TouchableOpacity
                 key={key}
                 style={styles.calCell}
                 onPress={() => onDatePress(key)}
-                accessibilityLabel={`Tanggal ${day} ${MONTHS_ID[month]}`}>
-                {/* Tanggal terpilih = lingkaran penuh biru (angka putih),
-                    seperti kalender referensi. Hari ini (bila tidak
-                    dipilih) ditandai cincin biru. */}
+                accessibilityLabel={formatDateLong(key, language)}
+                accessibilityState={{ selected: isSelected }}>
+                {/* Soft Pastel Bento: tanggal terpilih = kotak membulat
+                    aksen solid (teks onAccent); hari ini (bila tidak
+                    dipilih) = latar aksen lembut + teks aksen. Bila
+                    keduanya, cincin aksen lembut mengelilingi aksen
+                    solid supaya "hari ini" tetap terbaca. */}
                 <View
                   style={[
                     styles.calCircle,
-                    isSelected ? { backgroundColor: BLUE } : undefined,
-                    !isSelected && isTodayCell ? { borderColor: BLUE, borderWidth: 1.5 } : undefined,
+                    isSelected
+                      ? { backgroundColor: theme.accentSolid }
+                      : isTodayCell
+                        ? { backgroundColor: theme.accentSoft }
+                        : undefined,
+                    isSelected && isTodayCell
+                      ? { borderColor: theme.accentSoft, borderWidth: 2 }
+                      : undefined,
                   ]}>
                   <Text
                     style={[
                       styles.calDay,
-                      { color: isSelected ? '#fff' : inMonth ? theme.text : theme.muted },
+                      {
+                        color: isSelected
+                          ? theme.onAccent
+                          : isTodayCell
+                            ? theme.accent
+                            : inMonth
+                              ? theme.text
+                              : theme.muted,
+                      },
                       isSelected || isTodayCell ? styles.calDayBold : undefined,
                     ]}>
                     {day}
                   </Text>
                 </View>
                 <View style={styles.calDots}>
-                  {hasTask ? <View style={[styles.calDot, { backgroundColor: BLUE }]} /> : null}
-                  {hasAgenda ? <View style={[styles.calDot, { backgroundColor: '#22C55E' }]} /> : null}
+                  {hasTask ? (
+                    <View style={[styles.calDot, { backgroundColor: theme.accentSolid }]} />
+                  ) : null}
+                  {agendaDotColors.map((color) => (
+                    <View key={color} style={[styles.calDot, { backgroundColor: color }]} />
+                  ))}
                 </View>
               </TouchableOpacity>
             );
@@ -588,126 +639,189 @@ export default function ScheduleScreen({
   const dayDetailAgendas = dayDetail ? agendasOnDateFor(dayDetail) : [];
 
   return (
-    <ScrollView style={styles.root} showsVerticalScrollIndicator={false}>
+    <ScrollView
+      style={styles.root}
+      showsVerticalScrollIndicator={false}
+      onScroll={onScroll}
+      scrollEventThrottle={16}>
       {/* Tombol Jadwal bersama — selalu tampil (revisi v2.1.3):
           membuka pop-up dengan dua pilihan: buat jadwal bersama atau
           lihat jadwal yang dibagikan. */}
       <TouchableOpacity
-        style={[styles.sharedButton, { backgroundColor: theme.blueSoft, borderColor: BLUE }]}
         onPress={() => setSharingChoiceOpen(true)}
-        accessibilityLabel="Jadwal bersama">
-        <Users size={20} color={theme.accent} />
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.sharedTitle, { color: theme.text }]}>Jadwal bersama</Text>
-          <Text style={[styles.sharedSub, { color: theme.muted }]}>
-            Buat jadwal untuk dibagikan, atau lihat yang dibagikan kepadamu
-          </Text>
-        </View>
+        accessibilityLabel={t('schedule.sharedTitle')}
+        accessibilityRole="button"
+        activeOpacity={0.85}>
+        <Card style={styles.sharedCard}>
+          <IconChip icon={Users} tone="purple" size={48} />
+          <View style={{ flex: 1, marginLeft: 14 }}>
+            <Text style={[styles.sharedTitle, { color: theme.text }]}>{t('schedule.sharedTitle')}</Text>
+            <Text style={[styles.sharedSub, { color: theme.muted }]}>
+              {t('schedule.sharedSubtitle')}
+            </Text>
+          </View>
+          <ChevronRight size={20} color={theme.muted} />
+        </Card>
       </TouchableOpacity>
 
       <SectionTitle
-        title="Jadwal mingguan"
-        subtitle="Pilih hari, lihat agenda, tambah yang baru."
+        title={t('schedule.weeklyTitle')}
+        subtitle={t('schedule.weeklySubtitle')}
         action={
           <TouchableOpacity
-            style={[styles.tableButton, { backgroundColor: theme.card, borderColor: theme.glassBorder }]}
+            style={[styles.tableButton, { backgroundColor: theme.accentSoft }]}
             onPress={() => setWeekTableOpen(true)}
-            accessibilityLabel="Lihat tabel mingguan">
+            accessibilityLabel={t('schedule.viewWeeklyTable')}
+            accessibilityRole="button"
+            activeOpacity={0.85}>
             <Table2 size={18} color={theme.accent} />
-            <Text style={[styles.tableButtonText, { color: theme.accent }]}>Tabel</Text>
+            <Text style={[styles.tableButtonText, { color: theme.accent }]}>{t('schedule.table')}</Text>
           </TouchableOpacity>
         }
       />
       <View style={styles.dayRow}>
-        {[0, 1, 2, 3, 4, 5, 6].map((d) => (
-          <TouchableOpacity
-            key={d}
-            style={[
-              styles.dayButton,
-              {
-                backgroundColor: selectedDay === d ? BLUE : theme.card,
-                borderColor: selectedDay === d ? BLUE : theme.glassBorder,
-              },
-            ]}
-            onPress={() => setSelectedDay(d)}>
-            <Text
+        {[0, 1, 2, 3, 4, 5, 6].map((d) => {
+          const isSelectedDay = selectedDay === d;
+          const isTodayDay = todayWeekday() === d;
+          return (
+            <TouchableOpacity
+              key={d}
               style={[
-                styles.dayButtonText,
-                { color: selectedDay === d ? '#fff' : theme.text },
-              ]}>
-              {dayNameShort(d)}
-            </Text>
-          </TouchableOpacity>
-        ))}
+                styles.dayButton,
+                {
+                  backgroundColor: isSelectedDay ? theme.accentSolid : theme.card,
+                  borderColor: isSelectedDay ? theme.accentSolid : theme.glassBorder,
+                },
+              ]}
+              onPress={() => setSelectedDay(d)}
+              accessibilityLabel={dayNameLong(d, language)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSelectedDay }}
+              activeOpacity={0.85}>
+              <Text
+                style={[
+                  styles.dayButtonText,
+                  { color: isSelectedDay ? theme.onAccent : theme.text },
+                ]}>
+                {dayNameShort(d, language)}
+              </Text>
+              {/* Titik kecil penanda hari ini (tetap ada saat hari lain
+                  dipilih, supaya posisi hari ini tidak hilang). */}
+              <View
+                style={[
+                  styles.dayTodayDot,
+                  {
+                    backgroundColor: isTodayDay
+                      ? isSelectedDay
+                        ? theme.onAccent
+                        : theme.accentSolid
+                      : 'transparent',
+                  },
+                ]}
+              />
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
-      <Text style={[styles.dayTitle, { color: theme.text }]}>{dayNameLong(selectedDay)}</Text>
+      <Text style={[styles.dayTitle, { color: theme.text }]}>{dayNameLong(selectedDay, language)}</Text>
       {dayAgenda.length === 0 ? (
         <EmptyState
-          icon={<CalendarDays size={40} color={theme.muted} />}
-          title="Belum ada agenda"
-          subtitle="Tambah agenda untuk hari ini."
+          icon={<CalendarDays size={36} color={theme.accent} />}
+          title={t('schedule.emptyEventsTitle')}
+          subtitle={t('schedule.emptyEventsSubtitle')}
         />
       ) : (
-        dayAgenda.map((a) => (
-          <TouchableOpacity
-            key={a.id}
-            onPress={() => openEditAgenda(a)}
-            accessibilityLabel={`Ubah agenda ${a.title}`}
-            activeOpacity={0.85}>
-            <Card style={[styles.agendaCard, { borderLeftColor: categoryColor(a.category, isDark), borderLeftWidth: 4 }]}>
-              <View style={styles.agendaRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.agendaTitle, { color: theme.text }]}>{a.title}</Text>
-                  <Text style={[styles.agendaMeta, { color: theme.muted }]}>
-                    {a.start}–{a.end}
-                    {a.location ? ` · ${a.location}` : ''}
-                  </Text>
-                  {a.note ? (
-                    <Text style={[styles.agendaNote, { color: theme.muted }]} numberOfLines={2}>
+        dayAgenda.map((a) => {
+          const tone = categoryTone(a.category, state.customCategories);
+          const pastel = theme.pastel[tone];
+          return (
+            <TouchableOpacity
+              key={a.id}
+              onPress={() => openEditAgenda(a)}
+              accessibilityLabel={t('schedule.editEventLabel', { title: a.title })}
+              activeOpacity={0.85}>
+              <Card pastel={tone} style={styles.agendaCard}>
+                <View style={styles.agendaTopRow}>
+                  <View style={[styles.timeChip, { backgroundColor: theme.card }]}>
+                    <Clock size={13} color={pastel.text} strokeWidth={2.4} />
+                    <Text style={[styles.timeChipText, { color: pastel.text }]}>
+                      {a.start}–{a.end}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.deleteIconButton, { backgroundColor: theme.card }]}
+                    onPress={() => setDeleteTarget(a)}
+                    accessibilityLabel={t('schedule.deleteEvent')}
+                    accessibilityRole="button"
+                    hitSlop={6}>
+                    <Trash2 size={18} color={theme.danger} />
+                  </TouchableOpacity>
+                </View>
+                <Text
+                  style={[styles.agendaTitle, styles.agendaCardTitle, { color: pastel.text }]}>
+                  {a.title}
+                </Text>
+                {a.location ? (
+                  <View style={styles.agendaMetaRow}>
+                    <View style={styles.agendaMetaIcon}>
+                      <MapPin size={14} color={pastel.text} />
+                    </View>
+                    <Text style={[styles.agendaMeta, { color: pastel.text }]}>{a.location}</Text>
+                  </View>
+                ) : null}
+                {a.note ? (
+                  <View style={styles.agendaMetaRow}>
+                    <View style={styles.agendaMetaIcon}>
+                      <StickyNote size={14} color={pastel.text} />
+                    </View>
+                    <Text
+                      style={[styles.agendaNote, { color: pastel.text }]}
+                      numberOfLines={2}>
                       {a.note}
                     </Text>
-                  ) : null}
+                  </View>
+                ) : null}
+                <View style={styles.agendaChipRow}>
                   <CategoryChip category={a.category} />
                 </View>
-                <TouchableOpacity
-                  onPress={() => setDeleteTarget(a)}
-                  accessibilityLabel="Hapus agenda">
-                  <Trash2 size={20} color={theme.danger} />
-                </TouchableOpacity>
-              </View>
-            </Card>
-          </TouchableOpacity>
-        ))
+              </Card>
+            </TouchableOpacity>
+          );
+        })
       )}
 
-      <View style={{ marginTop: 12 }}>
+      <View style={{ marginTop: 8 }}>
         <PrimaryButton
-          label="Tambah agenda"
-          icon={<Plus size={18} color="#fff" />}
+          label={t('schedule.addEvent')}
+          icon={<Plus size={18} color={theme.onAccent} />}
           onPress={() => openAgendaForDay(selectedDay)}
         />
       </View>
 
-      <SectionTitle title="Kalender" subtitle="Geser kiri-kanan untuk bulan lain. Ketuk tanggal untuk melihat agenda." />
+      <SectionTitle title={t('schedule.calendarTitle')} subtitle={t('schedule.calendarSubtitle')} />
 
       {/* Kartu kalender — hanya tampilan bulan */}
       <Card style={styles.calCard}>
         <View style={styles.calNav}>
           <TouchableOpacity
-            style={[styles.navButton, { backgroundColor: theme.chipBg }]}
+            style={[styles.navButton, { backgroundColor: theme.accentSoft }]}
             onPress={() => scrollToMonth(monthIndex - 1)}
-            accessibilityLabel="Bulan sebelumnya">
-            <ChevronLeft size={20} color={theme.text} />
+            accessibilityLabel={t('schedule.prevMonth')}
+            accessibilityRole="button"
+            activeOpacity={0.85}>
+            <ChevronLeft size={20} color={theme.accent} strokeWidth={2.4} />
           </TouchableOpacity>
           <Text style={[styles.calTitle, { color: theme.text }]}>
-            {`${MONTHS_ID[currentMonth.month]} ${currentMonth.year}`}
+            {`${(language === 'en' ? MONTHS_EN : MONTHS_ID)[currentMonth.month]} ${currentMonth.year}`}
           </Text>
           <TouchableOpacity
-            style={[styles.navButton, { backgroundColor: theme.chipBg }]}
+            style={[styles.navButton, { backgroundColor: theme.accentSoft }]}
             onPress={() => scrollToMonth(monthIndex + 1)}
-            accessibilityLabel="Bulan berikutnya">
-            <ChevronRight size={20} color={theme.text} />
+            accessibilityLabel={t('schedule.nextMonth')}
+            accessibilityRole="button"
+            activeOpacity={0.85}>
+            <ChevronRight size={20} color={theme.accent} strokeWidth={2.4} />
           </TouchableOpacity>
         </View>
 
@@ -742,7 +856,7 @@ export default function ScheduleScreen({
         />
 
         <Text style={[styles.calLegend, { color: theme.muted }]}>
-          Ketuk tanggal untuk melihat agenda · Titik biru = deadline tugas · Titik hijau = ada agenda
+          {t('schedule.calendarLegend')}
         </Text>
       </Card>
       <View style={{ height: TAB_BAR_CLEARANCE }} />
@@ -750,51 +864,68 @@ export default function ScheduleScreen({
       {/* Detail tanggal: daftar agenda + tombol tambah */}
       <CenteredModal visible={dayDetail !== null} onClose={() => setDayDetail(null)}>
         <Text style={[styles.modalTitle, { color: theme.text }]}>
-          {dayDetail ? formatDateLong(dayDetail) : ''}
+          {dayDetail ? formatDateLong(dayDetail, language) : ''}
         </Text>
         {dayDetailAgendas.length === 0 ? (
           <Text style={[styles.modalSub, { color: theme.muted }]}>
-            Belum ada agenda di tanggal ini.
+            {t('schedule.noEventsOnDate')}
           </Text>
         ) : (
-          dayDetailAgendas.map((a) => (
-            <TouchableOpacity
-              key={a.id}
-              onPress={() => {
-                setDayDetail(null);
-                openEditAgenda(a);
-              }}
-              accessibilityLabel={`Ubah agenda ${a.title}`}
-              activeOpacity={0.85}>
-              <View
-                style={[styles.dayAgendaRow, { borderColor: theme.border }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.agendaTitle, { color: theme.text }]}>{a.title}</Text>
-                  <Text style={[styles.agendaMeta, { color: theme.muted }]}>
-                    {a.start}–{a.end} · {a.category}
-                  </Text>
-                  {a.note ? (
-                    <Text style={[styles.agendaNote, { color: theme.muted }]} numberOfLines={2}>
-                      {a.note}
-                    </Text>
-                  ) : null}
+          dayDetailAgendas.map((a) => {
+            const pastel = theme.pastel[categoryTone(a.category, state.customCategories)];
+            return (
+              <TouchableOpacity
+                key={a.id}
+                onPress={() => {
+                  setDayDetail(null);
+                  openEditAgenda(a, dayDetail);
+                }}
+                accessibilityLabel={t('schedule.editEventLabel', { title: a.title })}
+                activeOpacity={0.85}>
+                <View style={[styles.dayAgendaRow, { backgroundColor: pastel.bg }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.agendaTitle, { color: pastel.text }]}>{a.title}</Text>
+                    <View style={styles.agendaMetaRow}>
+                      <View style={styles.agendaMetaIcon}>
+                        <Clock size={14} color={pastel.text} />
+                      </View>
+                      <Text style={[styles.agendaMeta, { color: pastel.text }]}>
+                        {a.start}–{a.end} · {categoryLabel(language, a.category)}
+                      </Text>
+                    </View>
+                    {a.note ? (
+                      <View style={styles.agendaMetaRow}>
+                        <View style={styles.agendaMetaIcon}>
+                          <StickyNote size={14} color={pastel.text} />
+                        </View>
+                        <Text
+                          style={[styles.agendaNote, { color: pastel.text }]}
+                          numberOfLines={2}>
+                          {a.note}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.deleteIconButton, { backgroundColor: theme.card }]}
+                    onPress={() => {
+                      setDayDetail(null);
+                      setDeleteTarget(a);
+                    }}
+                    accessibilityLabel={t('schedule.deleteEvent')}
+                    accessibilityRole="button"
+                    hitSlop={6}>
+                    <Trash2 size={18} color={theme.danger} />
+                  </TouchableOpacity>
                 </View>
-                <TouchableOpacity
-                  onPress={() => {
-                    setDayDetail(null);
-                    setDeleteTarget(a);
-                  }}
-                  accessibilityLabel="Hapus agenda">
-                  <Trash2 size={18} color={theme.danger} />
-                </TouchableOpacity>
-              </View>
-            </TouchableOpacity>
-          ))
+              </TouchableOpacity>
+            );
+          })
         )}
-        <View style={{ marginTop: 14 }}>
+        <View style={{ marginTop: 16 }}>
           <PrimaryButton
-            label="Tambah agenda"
-            icon={<Plus size={18} color="#fff" />}
+            label={t('schedule.addEvent')}
+            icon={<Plus size={18} color={theme.onAccent} />}
             onPress={() => {
               if (dayDetail) {
                 const keep = dayDetail;
@@ -809,24 +940,38 @@ export default function ScheduleScreen({
       {/* Konfirmasi hapus agenda */}
       <CenteredModal visible={deleteTarget !== null} onClose={() => setDeleteTarget(null)}>
         <Text style={[styles.modalTitle, { color: theme.text, textAlign: 'center' }]}>
-          Hapus agenda ini?
+          {t('schedule.deleteEventConfirmTitle')}
         </Text>
         <Text style={[styles.modalSub, { color: theme.muted, textAlign: 'center' }]}>
           {deleteTarget ? `"${deleteTarget.title}"` : ''}
+          {deleteTarget && !deleteTarget.date ? `\n\n${t('schedule.deleteRecurringNote')}` : ''}
         </Text>
         <View style={styles.confirmRow}>
           <TouchableOpacity
             style={[styles.confirmButton, { backgroundColor: theme.chipBg }]}
-            onPress={() => setDeleteTarget(null)}>
-            <Text style={[styles.confirmText, { color: theme.text }]}>Tidak</Text>
+            onPress={() => setDeleteTarget(null)}
+            accessibilityRole="button"
+            activeOpacity={0.85}>
+            <Text style={[styles.confirmText, { color: theme.text }]}>{t('common.no')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.confirmButton, { backgroundColor: theme.danger }]}
+            style={[
+              styles.confirmButton,
+              styles.confirmDangerButton,
+              {
+                backgroundColor: theme.pastel.pink.bg,
+                borderColor: theme.danger,
+              },
+            ]}
             onPress={() => {
               if (deleteTarget) deleteAgenda(deleteTarget.id);
               setDeleteTarget(null);
-            }}>
-            <Text style={[styles.confirmText, { color: '#fff' }]}>Ya, hapus</Text>
+            }}
+            accessibilityRole="button"
+            activeOpacity={0.85}>
+            <Text style={[styles.confirmText, { color: theme.pastel.pink.text }]}>
+              {t('schedule.yesDelete')}
+            </Text>
           </TouchableOpacity>
         </View>
       </CenteredModal>
@@ -835,16 +980,16 @@ export default function ScheduleScreen({
       <CenteredModal visible={agendaModal !== null} onClose={() => setAgendaModal(null)}>
         <Text style={[styles.modalTitle, { color: theme.text }]}>
           {agendaModal?.editId
-            ? 'Ubah agenda'
-            : `Tambah agenda — ${
-                agendaModal?.dateKey
-                  ? formatDateLong(agendaModal.dateKey)
-                  : dayNameLong(agendaModal?.day ?? selectedDay)
-              }`}
+            ? t('schedule.editEvent')
+            : t('schedule.addEventOn', {
+                when: agendaModal?.dateKey
+                  ? formatDateLong(agendaModal.dateKey, language)
+                  : dayNameLong(agendaModal?.day ?? selectedDay, language),
+              })}
         </Text>
         <TextInput
           style={[styles.input, inputStyle]}
-          placeholder="Judul agenda, contoh: Rapat Proyek"
+          placeholder={t('schedule.eventTitlePlaceholder')}
           placeholderTextColor={theme.muted}
           value={title}
           onChangeText={setTitle}
@@ -852,7 +997,7 @@ export default function ScheduleScreen({
         {/* Lokasi agenda (opsional) — revisi v2.1.7, di antara judul dan pesan. */}
         <TextInput
           style={[styles.input, inputStyle]}
-          placeholder="Lokasi (opsional), contoh: Lab Komputer 2"
+          placeholder={t('schedule.locationPlaceholder')}
           placeholderTextColor={theme.muted}
           value={location}
           onChangeText={setLocation}
@@ -860,7 +1005,7 @@ export default function ScheduleScreen({
         {/* Pesan agenda (opsional) — revisi v2.1.3, permintaan arya item 5. */}
         <TextInput
           style={[styles.input, inputStyle, styles.noteInput]}
-          placeholder="Pesan (opsional), contoh: Bawa laptop dan charger"
+          placeholder={t('schedule.messagePlaceholder')}
           placeholderTextColor={theme.muted}
           value={note}
           onChangeText={setNote}
@@ -869,73 +1014,103 @@ export default function ScheduleScreen({
         />
         <View style={styles.timeRow}>
           <View style={{ flex: 1 }}>
-            <TimeField label="Jam mulai" value={start} onChange={onStartChange} />
+            <TimeField label={t('schedule.startTime')} value={start} onChange={onStartChange} />
           </View>
           <View style={{ flex: 1 }}>
-            <TimeField label="Jam selesai" value={end} onChange={setEnd} />
+            <TimeField label={t('schedule.endTime')} value={end} onChange={setEnd} />
           </View>
         </View>
         {/* Terapkan ke semua hari yang sama — default MATI (hanya tanggal ini). */}
-        <View style={[styles.applyRow, { borderColor: theme.border }]}>
+        <View
+          style={[
+            styles.applyRow,
+            {
+              backgroundColor: applyToAll ? theme.accentSoft : theme.chipBg,
+              borderColor: applyToAll ? theme.accentSolid : theme.border,
+            },
+          ]}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.applyLabel, { color: theme.text }]}>
-              Terapkan ke semua {dayNameLong(agendaModal?.day ?? selectedDay)} yang sama
+              {t('schedule.applyToAllSameDay', { day: dayNameLong(agendaModal?.day ?? selectedDay, language) })}
             </Text>
             <Text style={[styles.applySub, { color: theme.muted }]}>
-              {applyToAll
-                ? 'Agenda berulang tiap minggu di hari ini.'
-                : 'Hanya di satu tanggal ini saja.'}
+              {applyToAll ? t('schedule.applyWeekly') : t('schedule.applyOnce')}
             </Text>
           </View>
           <Switch
+            accessibilityLabel={t('schedule.applyToAllSameDay', {
+              day: dayNameLong(agendaModal?.day ?? selectedDay, language),
+            })}
             value={applyToAll}
             onValueChange={setApplyToAll}
-            trackColor={{ false: theme.border, true: BLUE }}
+            trackColor={{ false: theme.track, true: theme.accentSolid }}
+            thumbColor={theme.card}
           />
         </View>
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Kategori</Text>
-        <View style={styles.chipRow}>
-          {CATEGORIES.map((c) => (
-            <TouchableOpacity
-              key={c}
-              style={[styles.catButton, { backgroundColor: category === c ? categoryColor(c, isDark) : theme.chipBg }]}
-              onPress={() => setCategory(c)}>
-              <Text style={[styles.catButtonText, { color: category === c ? categoryOnColor(c, isDark) : theme.text }]}>{c}</Text>
-            </TouchableOpacity>
-          ))}
+        <Text style={[styles.formLabel, { color: theme.muted }]}>{t('schedule.category')}</Text>
+        {/* Chip kategori bawaan + kustom + tombol buat kategori (v2.1.8). */}
+        <View style={{ marginBottom: 16 }}>
+          <CategoryPicker value={category} onChange={setCategory} />
         </View>
         {/* Pengingat notifikasi agenda — revisi v2.1.3, permintaan arya item 5.
             Default '1h' (1 jam sebelumnya); 'off' = tidak ada notifikasi. */}
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Pengingat notifikasi</Text>
+        <Text style={[styles.formLabel, { color: theme.muted }]}>{t('schedule.reminderNotification')}</Text>
         <View style={styles.chipRow}>
-          {AGENDA_REMINDER_OPTIONS.map((o) => (
-            <TouchableOpacity
-              key={o.value}
-              style={[styles.catButton, { backgroundColor: reminder === o.value ? BLUE : theme.chipBg }]}
-              onPress={() => setReminder(o.value)}>
-              <Text style={[styles.catButtonText, { color: reminder === o.value ? '#FFFFFF' : theme.text }]}>
-                {o.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
+          {AGENDA_REMINDER_OPTIONS.map((o) => {
+            const isSelectedReminder = reminder === o.value;
+            return (
+              <TouchableOpacity
+                key={o.value}
+                style={[
+                  styles.catButton,
+                  {
+                    backgroundColor: isSelectedReminder
+                      ? theme.accentSolid
+                      : theme.chipBg,
+                    borderColor: isSelectedReminder
+                      ? theme.accentSolid
+                      : 'transparent',
+                  },
+                ]}
+                onPress={() => setReminder(o.value)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelectedReminder }}
+                activeOpacity={0.85}>
+                <Text
+                  style={[
+                    styles.catButtonText,
+                    { color: isSelectedReminder ? theme.onAccent : theme.text },
+                  ]}>
+                  {t(o.labelKey)}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
-        <View style={{ marginTop: 12 }}>
+        <View style={{ marginTop: 4 }}>
           <PrimaryButton
-            label={agendaModal?.editId ? 'Perbarui agenda' : 'Simpan agenda'}
+            label={agendaModal?.editId ? t('schedule.updateEvent') : t('schedule.saveEvent')}
             onPress={submitAgenda}
           />
         </View>
         {agendaModal?.editId ? (
           <TouchableOpacity
-            style={styles.deleteAgendaButton}
+            style={[
+              styles.deleteAgendaButton,
+              { backgroundColor: theme.pastel.pink.bg },
+            ]}
             onPress={() => {
               const target = state.agenda.find((a) => a.id === agendaModal.editId);
               setAgendaModal(null);
               if (target) setDeleteTarget(target);
             }}
-            accessibilityLabel="Hapus agenda">
-            <Trash2 size={16} color={theme.danger} />
-            <Text style={[styles.deleteAgendaText, { color: theme.danger }]}>Hapus agenda</Text>
+            accessibilityLabel={t('schedule.deleteEvent')}
+            accessibilityRole="button"
+            activeOpacity={0.85}>
+            <Trash2 size={16} color={theme.pastel.pink.text} />
+            <Text style={[styles.deleteAgendaText, { color: theme.pastel.pink.text }]}>
+              {t('schedule.deleteEvent')}
+            </Text>
           </TouchableOpacity>
         ) : null}
       </CenteredModal>
@@ -944,9 +1119,9 @@ export default function ScheduleScreen({
           (forceLight + palet LIGHT_TABLE), walau aplikasi mode gelap.
           Di bawah tabel ada pilihan resolusi + tombol Unduh PNG. */}
       <CenteredModal wide forceLight visible={weekTableOpen} onClose={() => setWeekTableOpen(false)}>
-        <Text style={[styles.modalTitle, { color: LIGHT_TABLE.text }]}>Tabel mingguan</Text>
+        <Text style={[styles.modalTitle, { color: LIGHT_TABLE.text }]}>{t('schedule.weeklyTableTitle')}</Text>
         <Text style={[styles.modalSub, { color: LIGHT_TABLE.muted }]}>
-          {formatDateShort(weekDays[0])} – {formatDateLong(weekDays[6])} · Agenda & tugas minggu ini
+          {t('schedule.weeklyTableSubtitle', { start: formatDateShort(weekDays[0], language), end: formatDateLong(weekDays[6], language) })}
         </Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {/* View yang ditangkap untuk PNG: lebar penuh TABLE_WIDTH (semua
@@ -963,14 +1138,14 @@ export default function ScheduleScreen({
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
               style={styles.tableHead}>
-              <Text style={[styles.th, { width: 64 }]}>Hari</Text>
-              <Text style={[styles.th, { width: 64 }]}>Tanggal</Text>
-              <Text style={[styles.th, { width: 80 }]}>Waktu</Text>
-              <Text style={[styles.th, { width: 150, flex: 0 }]}>Agenda / Tugas</Text>
-              <Text style={[styles.th, { width: 110 }]}>Lokasi</Text>
-              <Text style={[styles.th, { width: 130 }]}>Pesan</Text>
-              <Text style={[styles.th, { width: 84 }]}>Prioritas</Text>
-              <Text style={[styles.th, { width: 84 }]}>Status</Text>
+              <Text style={[styles.th, { width: 64 }]}>{t('schedule.colDay')}</Text>
+              <Text style={[styles.th, { width: 64 }]}>{t('schedule.colDate')}</Text>
+              <Text style={[styles.th, { width: 80 }]}>{t('schedule.colTime')}</Text>
+              <Text style={[styles.th, { width: 150, flex: 0 }]}>{t('schedule.colEventTask')}</Text>
+              <Text style={[styles.th, { width: 110 }]}>{t('schedule.colLocation')}</Text>
+              <Text style={[styles.th, { width: 130 }]}>{t('schedule.colMessage')}</Text>
+              <Text style={[styles.th, { width: 84 }]}>{t('schedule.colPriority')}</Text>
+              <Text style={[styles.th, { width: 84 }]}>{t('schedule.colStatus')}</Text>
             </LinearGradient>
             {weekRows.map((row, idx) => (
               <View key={row.dateKey}>
@@ -980,14 +1155,14 @@ export default function ScheduleScreen({
                     { backgroundColor: idx % 2 === 0 ? LIGHT_TABLE.rowAlt : 'transparent' },
                   ]}>
                   <Text style={[styles.td, styles.tdBold, { width: 64, color: LIGHT_TABLE.text }]}>
-                    {dayNameShort(row.day)}
+                    {dayNameShort(row.day, language)}
                   </Text>
                   <Text style={[styles.td, { width: 64, color: LIGHT_TABLE.text }]}>
-                    {formatDateShort(row.dateKey)}
+                    {formatDateShort(row.dateKey, language)}
                   </Text>
                   <Text style={[styles.td, { width: 80, color: LIGHT_TABLE.muted }]}>—</Text>
                   <Text style={[styles.td, { width: 150, color: LIGHT_TABLE.muted }]}>
-                    {row.items.length === 0 ? 'Tidak ada agenda/tugas' : `${row.items.length} item`}
+                    {row.items.length === 0 ? t('schedule.noItems') : row.items.length === 1 ? t('schedule.itemCountOne') : t('schedule.itemCount', { count: row.items.length })}
                   </Text>
                   <Text style={[styles.td, { width: 110 }]}> </Text>
                   <Text style={[styles.td, { width: 130 }]}> </Text>
@@ -1001,8 +1176,8 @@ export default function ScheduleScreen({
                       styles.tableRow,
                       { backgroundColor: idx % 2 === 0 ? LIGHT_TABLE.rowAlt : 'transparent', borderTopColor: LIGHT_TABLE.border },
                     ]}>
-                    <Text style={[styles.td, { width: 64, color: LIGHT_TABLE.muted }]}>{dayNameShort(row.day)}</Text>
-                    <Text style={[styles.td, { width: 64, color: LIGHT_TABLE.muted }]}>{formatDateShort(row.dateKey)}</Text>
+                    <Text style={[styles.td, { width: 64, color: LIGHT_TABLE.muted }]}>{dayNameShort(row.day, language)}</Text>
+                    <Text style={[styles.td, { width: 64, color: LIGHT_TABLE.muted }]}>{formatDateShort(row.dateKey, language)}</Text>
                     <Text style={[styles.td, { width: 80, color: LIGHT_TABLE.text }]}>{item.time}</Text>
                     <Text style={[styles.td, styles.tdBold, { width: 150, color: item.done ? LIGHT_TABLE.muted : LIGHT_TABLE.text }]}>
                       {item.title}
@@ -1026,11 +1201,11 @@ export default function ScheduleScreen({
                           styles.statusChip,
                           {
                             backgroundColor:
-                              item.status === 'Selesai'
+                              item.status === t('common.done')
                                 ? '#DCFCE7'
-                                : item.status === 'Terlewat'
+                                : item.status === t('schedule.statusOverdue')
                                   ? '#FEE2E2'
-                                  : item.status === 'Terjadwal'
+                                  : item.status === t('schedule.statusScheduled')
                                     ? '#DBEAFE'
                                     : '#FEF3C7',
                           },
@@ -1040,11 +1215,11 @@ export default function ScheduleScreen({
                             styles.statusText,
                             {
                               color:
-                                item.status === 'Selesai'
+                                item.status === t('common.done')
                                   ? '#15803D'
-                                  : item.status === 'Terlewat'
+                                  : item.status === t('schedule.statusOverdue')
                                     ? '#B91C1C'
-                                    : item.status === 'Terjadwal'
+                                    : item.status === t('schedule.statusScheduled')
                                       ? '#1D4ED8'
                                       : '#B45309',
                             },
@@ -1062,7 +1237,7 @@ export default function ScheduleScreen({
 
         {/* Unduh tabel sebagai PNG — resolusi diatur manual */}
         <Text style={[styles.formLabel, { color: LIGHT_TABLE.muted, marginTop: 16 }]}>
-          Resolusi unduhan (lebar)
+          {t('schedule.downloadResolution')}
         </Text>
         <View style={styles.chipRow}>
           {PNG_WIDTHS.map((w) => (
@@ -1070,14 +1245,22 @@ export default function ScheduleScreen({
               key={w}
               style={[
                 styles.resButton,
-                { backgroundColor: pngWidth === w ? BLUE : LIGHT_TABLE.rowAlt },
+                {
+                  backgroundColor:
+                    pngWidth === w ? theme.accentSolid : LIGHT_TABLE.rowAlt,
+                  borderColor:
+                    pngWidth === w ? theme.accentSolid : LIGHT_TABLE.border,
+                },
               ]}
               onPress={() => setPngWidth(w)}
-              accessibilityLabel={`Resolusi ${w} piksel`}>
+              accessibilityLabel={t('schedule.resolutionLabel', { width: w })}
+              accessibilityRole="button"
+              accessibilityState={{ selected: pngWidth === w }}
+              activeOpacity={0.85}>
               <Text
                 style={[
                   styles.resButtonText,
-                  { color: pngWidth === w ? '#fff' : LIGHT_TABLE.text },
+                  { color: pngWidth === w ? theme.onAccent : LIGHT_TABLE.text },
                 ]}>
                 {w} px
               </Text>
@@ -1086,56 +1269,56 @@ export default function ScheduleScreen({
         </View>
         <View style={{ marginTop: 4 }}>
           <PrimaryButton
-            label={pngBusy ? 'Mengunduh…' : 'Unduh PNG'}
-            icon={<Download size={18} color="#fff" />}
+            label={pngBusy ? t('schedule.downloading') : t('schedule.downloadPng')}
+            icon={<Download size={18} color={theme.onAccent} />}
             onPress={downloadTablePng}
             disabled={pngBusy}
           />
         </View>
         <Text style={[styles.pngHint, { color: LIGHT_TABLE.muted }]}>
-          PNG memuat seluruh tabel (semua kolom & baris) dan tersimpan di galeri.
+          {t('schedule.pngHint')}
         </Text>
 
         {/* Unduh tabel sebagai Excel — lewat lembar berbagi sistem */}
         <View style={{ marginTop: 12 }}>
           <PrimaryButton
-            label={excelBusy ? 'Membuat Excel…' : 'Unduh Excel'}
-            icon={<Download size={18} color="#fff" />}
+            label={excelBusy ? t('schedule.creatingExcel') : t('schedule.downloadExcel')}
+            icon={<Download size={18} color={theme.onAccent} />}
             onPress={downloadTableExcel}
             disabled={excelBusy}
           />
         </View>
         <Text style={[styles.pngHint, { color: LIGHT_TABLE.muted }]}>
-          Excel berisi tabel yang sama (hari, tanggal, waktu, judul, lokasi,
-          pesan, prioritas, status) dan bisa dibuka di Excel / Google Sheets.
+          {t('schedule.excelHint')}
         </Text>
       </CenteredModal>
 
       {/* Pop-up "Jadwal bersama" — dua pilihan (revisi v2.1.3). */}
       <CenteredModal visible={sharingChoiceOpen} onClose={() => setSharingChoiceOpen(false)}>
-        <Text style={[styles.modalTitle, { color: theme.text }]}>Jadwal bersama</Text>
+        <Text style={[styles.modalTitle, { color: theme.text }]}>{t('schedule.sharedTitle')}</Text>
         <Text style={[styles.modalSub, { color: theme.muted }]}>
-          Buat jadwal untuk dibagikan lewat tautan, atau lihat jadwal yang
-          dibagikan orang lain kepadamu.
+          {t('schedule.sharedModalSubtitle')}
         </Text>
         <View style={{ marginTop: 4 }}>
           <PrimaryButton
-            label="Buat jadwal bersama"
+            label={t('schedule.createShared')}
             onPress={() => {
               setSharingChoiceOpen(false);
               onOpenSharing?.('mine');
             }}
           />
         </View>
-        <View style={{ marginTop: 10 }}>
+        <View style={{ marginTop: 12 }}>
           <TouchableOpacity
             style={[styles.secondaryButton, { backgroundColor: theme.chipBg }]}
             onPress={() => {
               setSharingChoiceOpen(false);
               onOpenSharing?.('imported');
-            }}>
+            }}
+            accessibilityRole="button"
+            activeOpacity={0.85}>
             <Text style={[styles.secondaryButtonText, { color: theme.text }]}>
-              Lihat jadwal yang dibagikan
+              {t('schedule.viewShared')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1146,147 +1329,213 @@ export default function ScheduleScreen({
 
 const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 16 },
-  sharedButton: {
+  /** Kartu "Jadwal bersama" bento: IconChip ungu + teks + chevron. */
+  sharedCard: {
     alignItems: 'center',
-    borderRadius: 16,
-    borderWidth: 1,
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 8,
-    padding: 14,
+    marginTop: 16,
+    padding: 16,
   },
-  sharedTitle: { fontSize: 15, fontFamily: FONT.bold },
-  sharedSub: { fontFamily: FONT.regular, fontSize: 12, marginTop: 2 },
+  sharedTitle: { fontSize: 16, fontFamily: FONT.extraBold, letterSpacing: -0.2 },
+  sharedSub: { fontFamily: FONT.regular, fontSize: 12, lineHeight: 17, marginTop: 2 },
   /** Tombol sekunder di pop-up "Jadwal bersama" (latar chip, teks tema). */
   secondaryButton: {
     alignItems: 'center',
-    borderRadius: 14,
-    paddingVertical: 13,
+    borderRadius: 18,
+    paddingVertical: 15,
   },
   secondaryButtonText: { fontSize: 15, fontFamily: FONT.bold },
   tableButton: {
     alignItems: 'center',
     borderRadius: 999,
-    borderWidth: 1,
     flexDirection: 'row',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   tableButtonText: { fontSize: 13, fontFamily: FONT.bold },
-  dayRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  dayRow: { flexDirection: 'row', gap: 8 },
   dayButton: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 999,
     borderWidth: 1,
+    flex: 1,
+    justifyContent: 'center',
     paddingVertical: 10,
-    width: 44,
   },
-  dayButtonText: { fontFamily: FONT.bold },
-  dayTitle: { fontSize: 18, fontFamily: FONT.bold, marginTop: 16 },
-  agendaCard: { marginTop: 10, padding: 14 },
-  agendaRow: { alignItems: 'flex-start', flexDirection: 'row', gap: 10 },
-  agendaTitle: { fontSize: 15, fontFamily: FONT.bold },
-  agendaMeta: { fontFamily: FONT.regular, fontSize: 12, marginVertical: 6 },
+  dayButtonText: { fontFamily: FONT.extraBold, fontSize: 13 },
+  dayTodayDot: { borderRadius: 3, height: 6, marginTop: 4, width: 6 },
+  dayTitle: {
+    fontSize: 19,
+    fontFamily: FONT.extraBold,
+    letterSpacing: -0.3,
+    marginBottom: 12,
+    marginTop: 20,
+  },
+  agendaCard: { marginBottom: 10 },
+  agendaTopRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  timeChip: {
+    alignItems: 'center',
+    borderRadius: 999,
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  timeChipText: { fontFamily: FONT.bold, fontSize: 12 },
+  deleteIconButton: {
+    alignItems: 'center',
+    borderRadius: 14,
+    height: 36,
+    justifyContent: 'center',
+    width: 36,
+  },
+  agendaTitle: { fontSize: 16, fontFamily: FONT.extraBold, letterSpacing: -0.2 },
+  agendaCardTitle: { marginTop: 12 },
+  agendaMetaRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 8,
+  },
+  agendaMetaIcon: { marginTop: 2 },
+  agendaMeta: { flex: 1, fontFamily: FONT.regular, fontSize: 13, lineHeight: 18 },
   /** Pesan agenda di kartu (revisi v2.1.3). */
-  agendaNote: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 18, marginBottom: 6 },
+  agendaNote: { flex: 1, fontFamily: FONT.regular, fontSize: 13, lineHeight: 18 },
+  agendaChipRow: { flexDirection: 'row', marginTop: 12 },
   /** Input pesan agenda di form (multiline, 2 baris). */
-  noteInput: { minHeight: 56, textAlignVertical: 'top' },
+  noteInput: { minHeight: 64, textAlignVertical: 'top' },
   monthList: {},
-  calCard: {
-    borderRadius: 24,
-    elevation: 6,
-    padding: 16,
-    shadowOffset: { height: 4, width: 0 },
-    shadowOpacity: 0.14,
-    shadowRadius: 14,
+  // Padding 16 WAJIB dipertahankan: MONTH_WIDTH dihitung dari
+  // padding root (16×2) + padding kartu ini (16×2). Radius & bayangan
+  // mengikuti Card bento (26, sangat lembut).
+  calCard: { padding: 16 },
+  calNav: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
-  calNav: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
-  navButton: { alignItems: 'center', borderRadius: 999, height: 36, justifyContent: 'center', width: 36 },
-  calTitle: { fontSize: 16, fontFamily: FONT.bold, textAlign: 'center' },
+  navButton: {
+    alignItems: 'center',
+    borderRadius: 16,
+    height: 40,
+    justifyContent: 'center',
+    width: 40,
+  },
+  calTitle: {
+    fontSize: 17,
+    fontFamily: FONT.extraBold,
+    letterSpacing: -0.2,
+    textAlign: 'center',
+  },
   monthGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   calHead: {
     fontSize: 12,
     fontFamily: FONT.bold,
-    paddingVertical: 4,
+    paddingVertical: 8,
     textAlign: 'center',
     width: '14.28%',
   },
   calCell: {
     alignItems: 'center',
-    borderRadius: 14,
     height: 52,
     justifyContent: 'center',
     width: '14.28%',
   },
-  // Lingkaran di belakang angka tanggal: tanggal terpilih terisi biru
-  // penuh (angka putih), hari ini bercincin biru bila tidak dipilih.
+  // Kotak membulat di belakang angka tanggal: terpilih = aksen solid,
+  // hari ini = aksen lembut (lihat renderMonth).
   calCircle: {
     alignItems: 'center',
-    borderRadius: 18,
-    height: 36,
+    borderRadius: 16,
+    height: 38,
     justifyContent: 'center',
-    width: 36,
+    width: 38,
   },
-  calDay: { fontFamily: FONT.regular, fontSize: 14 },
-  calDayBold: { fontFamily: FONT.bold },
-  calDots: { flexDirection: 'row', gap: 3, height: 8, marginTop: 2 },
+  calDay: { fontFamily: FONT.medium, fontSize: 14 },
+  calDayBold: { fontFamily: FONT.extraBold },
+  calDots: { flexDirection: 'row', gap: 3, height: 8, marginTop: 3 },
   calDot: { borderRadius: 3, height: 6, width: 6 },
   calLegend: { fontFamily: FONT.regular, fontSize: 11, lineHeight: 16, marginTop: 12 },
-  modalTitle: { fontSize: 17, fontFamily: FONT.bold, marginBottom: 12 },
-  modalSub: { fontFamily: FONT.regular, fontSize: 13, marginBottom: 12 },
-  dayAgendaRow: {
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    paddingVertical: 10,
+  modalTitle: {
+    fontSize: 18,
+    fontFamily: FONT.extraBold,
+    letterSpacing: -0.3,
+    marginBottom: 16,
   },
-  confirmRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  modalSub: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 19, marginBottom: 16 },
+  /** Baris agenda di detail tanggal: kartu pastel per kategori. */
+  dayAgendaRow: {
+    alignItems: 'flex-start',
+    borderRadius: 20,
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 10,
+    padding: 14,
+  },
+  confirmRow: { flexDirection: 'row', gap: 12, marginTop: 8 },
   confirmButton: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 16,
     flex: 1,
-    paddingVertical: 13,
+    paddingVertical: 14,
   },
-  confirmText: { fontFamily: FONT.bold, fontSize: 15 },
+  confirmDangerButton: { borderWidth: 1.5 },
+  confirmText: { fontFamily: FONT.extraBold, fontSize: 15 },
   input: {
-    borderRadius: 10,
+    borderRadius: 16,
     borderWidth: 1,
-    marginBottom: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    fontFamily: FONT.regular,
+    fontSize: 15,
+    marginBottom: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
   },
-  timeRow: { flexDirection: 'row', gap: 10 },
+  timeRow: { flexDirection: 'row', gap: 12 },
   applyRow: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 18,
     borderWidth: 1,
     flexDirection: 'row',
-    gap: 10,
-    marginBottom: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    gap: 12,
+    marginBottom: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
   },
-  applyLabel: { fontFamily: FONT.bold, fontSize: 13 },
+  applyLabel: { fontFamily: FONT.bold, fontSize: 13, lineHeight: 18 },
   applySub: { fontFamily: FONT.regular, fontSize: 12, marginTop: 2 },
-  formLabel: { fontFamily: FONT.bold, fontSize: 12, marginBottom: 6 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  catButton: {
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+  formLabel: {
+    fontFamily: FONT.semiBold,
+    fontSize: 13,
+    marginBottom: 8,
+    marginLeft: 4,
   },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  catButton: {
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1.5,
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  catButtonDot: { borderRadius: 4, height: 8, width: 8 },
   catButtonText: { fontSize: 12, fontFamily: FONT.bold },
   deleteAgendaButton: {
     alignItems: 'center',
+    borderRadius: 16,
     flexDirection: 'row',
-    gap: 6,
+    gap: 8,
     justifyContent: 'center',
-    marginTop: 16,
-    paddingVertical: 8,
+    marginTop: 12,
+    paddingVertical: 13,
   },
-  deleteAgendaText: { fontSize: 13, fontFamily: FONT.bold },
+  deleteAgendaText: { fontSize: 14, fontFamily: FONT.bold },
   tableHead: {
     borderTopLeftRadius: 12,
     borderTopRightRadius: 12,
@@ -1303,9 +1552,10 @@ const styles = StyleSheet.create({
   statusText: { fontSize: 11, fontFamily: FONT.bold },
   resButton: {
     borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   resButtonText: { fontSize: 12, fontFamily: FONT.bold },
-  pngHint: { fontFamily: FONT.regular, fontSize: 11, lineHeight: 16, marginTop: 10, textAlign: 'center' },
+  pngHint: { fontFamily: FONT.regular, fontSize: 11, lineHeight: 16, marginTop: 12, textAlign: 'center' },
 });
