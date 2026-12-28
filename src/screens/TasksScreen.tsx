@@ -87,6 +87,10 @@ export default function TasksScreen({
   const [editTitle, setEditTitle] = useState('');
   const [editDeadline, setEditDeadline] = useState('');
   const [editTime, setEditTime] = useState('19:00');
+  // v3.0.0: Prioritas + Kategori juga bisa diubah saat edit tugas,
+  // sama seperti form tambah (termasuk kategori kustom).
+  const [editPriority, setEditPriority] = useState<Priority>('sedang');
+  const [editCategory, setEditCategory] = useState<string>('Kerja');
   const [subtaskDrafts, setSubtaskDrafts] = useState<Record<string, string>>({});
 
   // Pop-up tambah tugas
@@ -178,6 +182,8 @@ export default function TasksScreen({
     // Jam deadline lama: tugas lama selalu punya time, tapi amankan
     // dengan bawaan 19:00 bila kosong.
     setEditTime(t.time || '19:00');
+    setEditPriority(t.priority);
+    setEditCategory(t.category);
   };
 
   const saveEdit = (id: string) => {
@@ -189,9 +195,57 @@ export default function TasksScreen({
     if (cleanTitle) patch.title = cleanTitle;
     if (editDeadline) patch.deadline = editDeadline;
     if (editTime) patch.time = editTime;
+    patch.priority = editPriority;
+    if (editCategory) patch.category = editCategory;
     updateTask(id, patch);
     setEditingId(null);
   };
+
+  /** Pemilih prioritas dipakai form tambah DAN form edit (v3.0.0). */
+  const priorityPicker = (value: Priority, onChange: (p: Priority) => void) => (
+    <>
+      <Text style={[styles.formLabel, { color: theme.text }]}>{t('tasks.priority')}</Text>
+      <View style={styles.chipRow}>
+        {PRIORITIES.map((p) => {
+          const pastel = theme.pastel[PRIORITY_PASTEL[p]];
+          const selected = value === p;
+          return (
+            <TouchableOpacity
+              key={p}
+              style={[
+                styles.miniButton,
+                {
+                  backgroundColor: selected ? pastel.bg : theme.chipBg,
+                  borderColor: selected ? pastel.text : 'transparent',
+                },
+              ]}
+              onPress={() => onChange(p)}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}>
+              <Text
+                style={[
+                  styles.miniText,
+                  { color: selected ? pastel.text : theme.muted },
+                ]}>
+                {p === 'tinggi' ? t('tasks.priorityHigh') : priorityLabel(language, p)}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </>
+  );
+
+  /** Pemilih kategori dipakai form tambah DAN form edit (v3.0.0). */
+  const categoryPicker = (value: string, onChange: (c: string) => void) => (
+    <>
+      <Text style={[styles.formLabel, { color: theme.text }]}>{t('tasks.category')}</Text>
+      {/* Chip kategori bawaan + kustom + tombol buat kategori (v2.1.8). */}
+      <View style={{ marginBottom: 16 }}>
+        <CategoryPicker value={value} onChange={onChange} />
+      </View>
+    </>
+  );
 
   const inputStyle = {
     backgroundColor: theme.inputBg,
@@ -303,6 +357,8 @@ export default function TasksScreen({
                           ketik manual YYYY-MM-DD yang rawan salah format
                           dan merusak urutan deadline). */}
                       <DateField label={t('tasks.deadlineLabel')} value={editDeadline} onChange={setEditDeadline} />
+                      {priorityPicker(editPriority, setEditPriority)}
+                      {categoryPicker(editCategory, setEditCategory)}
                       <PrimaryButton label={t('tasks.saveChanges')} onPress={() => saveEdit(task.id)} />
                     </>
                   ) : (
@@ -508,38 +564,8 @@ export default function TasksScreen({
         <TimeField label={t('tasks.deadlineTimeLabel')} value={time} onChange={setTime} />
         <DateField label={t('tasks.deadlineDateLabel')} value={deadline} onChange={setDeadline} />
 
-        <Text style={[styles.formLabel, { color: theme.text }]}>{t('tasks.priority')}</Text>
-        <View style={styles.chipRow}>
-          {PRIORITIES.map((p) => {
-            const pastel = theme.pastel[PRIORITY_PASTEL[p]];
-            const selected = priority === p;
-            return (
-              <TouchableOpacity
-                key={p}
-                style={[
-                  styles.miniButton,
-                  {
-                    backgroundColor: selected ? pastel.bg : theme.chipBg,
-                    borderColor: selected ? pastel.text : 'transparent',
-                  },
-                ]}
-                onPress={() => setPriority(p)}>
-                <Text
-                  style={[
-                    styles.miniText,
-                    { color: selected ? pastel.text : theme.muted },
-                  ]}>
-                  {p === 'tinggi' ? t('tasks.priorityHigh') : priorityLabel(language, p)}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-        <Text style={[styles.formLabel, { color: theme.text }]}>{t('tasks.category')}</Text>
-        {/* Chip kategori bawaan + kustom + tombol buat kategori (v2.1.8). */}
-        <View style={{ marginBottom: 16 }}>
-          <CategoryPicker value={category} onChange={setCategory} />
-        </View>
+        {priorityPicker(priority, setPriority)}
+        {categoryPicker(category, setCategory)}
         <PrimaryButton label={t('tasks.save')} onPress={submitTask} />
       </CenteredModal>
     </ScrollView>
