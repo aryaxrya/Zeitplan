@@ -11,9 +11,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Check,
   LayoutList,
   Lock,
   NotebookPen,
@@ -37,15 +37,17 @@ import {
 import { formatDateShort } from '../lib/dates';
 import type { NoteItem } from '../types';
 import {
-  BLUE,
   Card,
+  CheckBox,
   EmptyState,
   CenteredModal,
   FONT,
+  IconChip,
   PrimaryButton,
   SectionTitle,
   TAB_BAR_CLEARANCE,
 } from '../components/ui';
+import type { PastelTone } from '../components/ui';
 import PatternLock from '../components/PatternLock';
 
 /** Thumbnail foto pertama catatan — foto yang sudah dihapus dari
@@ -73,6 +75,28 @@ type PendingPatternAction =
 
 const DRAWER_WIDTH = Math.round(Dimensions.get('window').width * 0.75);
 
+/** Nada pastel bento yang diputar untuk kartu catatan (v2.1.8). */
+const NOTE_TONES: Exclude<PastelTone, 'accent'>[] = [
+  'purple',
+  'yellow',
+  'green',
+  'blue',
+  'pink',
+];
+
+/**
+ * Nada pastel DETERMINISTIK dari id catatan (hash sederhana): kartu
+ * yang sama selalu berwarna sama di setiap render/urutan, tidak
+ * berubah-ubah saat daftar difilter atau diurutkan ulang.
+ */
+function toneForId(id: string): Exclude<PastelTone, 'accent'> {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return NOTE_TONES[hash % NOTE_TONES.length];
+}
+
 /**
  * Catatan ala aplikasi Catatan bawaan Android: grid kartu (judul, cuplikan,
  * tanggal, topik), warna mengikuti tema Zeitplan. Catatan bisa dikunci
@@ -96,8 +120,11 @@ const DRAWER_WIDTH = Math.round(Dimensions.get('window').width * 0.75);
  */
 export default function NotesScreen({
   onOpenEditor,
+  onScroll,
 }: {
   onOpenEditor: (note: NoteItem | null) => void;
+  /** Sinyal scroll ke Shell untuk navbar interaktif (menyusut saat scroll). */
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
 }) {
   const {
     state,
@@ -109,6 +136,8 @@ export default function NotesScreen({
     setPatternHash,
     setLockPatternHash,
     setLockSecurity,
+    t,
+    language,
   } = useZeitplan();
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -145,6 +174,32 @@ export default function NotesScreen({
   const afterCreateRef = useRef<'setup' | null>(null);
 
   const selectMode = selectedIds.size > 0;
+
+  // Topik catatan adalah teks bebas pengguna dan tampil apa adanya.
+  // Satu-satunya pengecualian: topik bawaan 'Umum' yang tersimpan
+  // otomatis oleh store bila topik dikosongkan — hanya tampilannya
+  // yang diterjemahkan, nilai tersimpan/perbandingan tidak berubah.
+  const topicLabel = (topic: string) =>
+    topic === 'Umum' ? t('notes.topic.Umum') : topic;
+
+  // Pertanyaan keamanan bawaan (pattern.ts): yang tersimpan hanya
+  // id-nya (q1–q5), jadi tampilannya dipetakan dari id ke kamus.
+  const securityQuestionLabel = (id: string, fallback: string) => {
+    switch (id) {
+      case 'q1':
+        return t('notes.securityQuestion.q1');
+      case 'q2':
+        return t('notes.securityQuestion.q2');
+      case 'q3':
+        return t('notes.securityQuestion.q3');
+      case 'q4':
+        return t('notes.securityQuestion.q4');
+      case 'q5':
+        return t('notes.securityQuestion.q5');
+      default:
+        return fallback;
+    }
+  };
 
   // Tombol kembali Android (revisi v2.1.2): drawer (View biasa, bukan
   // Modal) tidak menutup sendiri saat back ditekan — tutup drawer dulu,
@@ -300,12 +355,12 @@ export default function NotesScreen({
         if (!recoveryOfferedRef.current) {
           recoveryOfferedRef.current = true;
           Alert.alert(
-            'Atur pertanyaan keamanan?',
-            'Supaya polamu bisa dipulihkan bila lupa, atur satu pertanyaan keamanan sekarang.',
+            t('notes.securityOfferTitle'),
+            t('notes.securityOfferMessage'),
             [
-              { text: 'Nanti', style: 'cancel' },
+              { text: t('notes.later'), style: 'cancel' },
               {
-                text: 'Atur sekarang',
+                text: t('notes.setupNow'),
                 onPress: () => {
                   setSelectedQuestionId(SECURITY_QUESTIONS[0].id);
                   setSecurityAnswer('');
@@ -318,7 +373,7 @@ export default function NotesScreen({
         }
       }
     } else {
-      Alert.alert('Pola salah', 'Pola yang dimasukkan tidak cocok. Coba lagi.');
+      Alert.alert(t('notes.patternWrongTitle'), t('notes.patternWrongMessage'));
     }
   };
 
@@ -330,8 +385,8 @@ export default function NotesScreen({
       // ada yang bisa dijawab — pop-up pola dibiarkan terbuka supaya
       // user bisa mencoba polanya lagi.
       Alert.alert(
-        'Belum ada pertanyaan pemulihan',
-        'Kamu belum mengatur pertanyaan keamanan untuk pola ini. Buka catatan dengan polamu, lalu atur pertanyaan keamanan supaya pola bisa dipulihkan bila lupa.',
+        t('notes.noRecoveryTitle'),
+        t('notes.noRecoveryMessage'),
       );
       return;
     }
@@ -346,7 +401,7 @@ export default function NotesScreen({
   /** Jawaban pertanyaan keamanan di halaman "Ambil kata sandi". */
   const submitRecoveryAnswer = () => {
     if (!verifySecurityAnswer(securityAnswer, state.lockSecurityAnswerHash ?? null)) {
-      setSecurityError('Jawaban tidak cocok. Coba lagi.');
+      setSecurityError(t('notes.answerMismatch'));
       return;
     }
     setSecurityModal(null);
@@ -358,7 +413,7 @@ export default function NotesScreen({
     afterCreateRef.current = 'setup';
     requestPattern(
       'create',
-      'Buat pola baru',
+      t('notes.createNewPattern'),
       pendingActionRef.current ?? { kind: 'enter-locked' },
     );
   };
@@ -367,7 +422,7 @@ export default function NotesScreen({
   const submitSecuritySetup = () => {
     const answer = securityAnswer.trim();
     if (answer.length < 2) {
-      setSecurityError('Jawaban minimal 2 karakter.');
+      setSecurityError(t('notes.answerTooShort'));
       return;
     }
     setLockSecurity(selectedQuestionId, hashSecurityAnswer(answer));
@@ -407,10 +462,10 @@ export default function NotesScreen({
     // Pop-up hanya muncul bila masuk ke halaman Terkunci dari halaman lain.
     if (view === 'locked' && lockedPageUnlocked) return;
     if (!lockHash) {
-      requestPattern('create', 'Buat pola kunci', { kind: 'enter-locked' });
+      requestPattern('create', t('notes.createPattern'), { kind: 'enter-locked' });
       return;
     }
-    requestPattern('verify', 'Buka catatan terkunci', { kind: 'enter-locked' });
+    requestPattern('verify', t('notes.unlockLocked'), { kind: 'enter-locked' });
   };
 
   const goToTrash = () => {
@@ -432,7 +487,7 @@ export default function NotesScreen({
     // tetap meminta pola, padahal halaman itu sendiri hanya bisa
     // dimasuki setelah pola benar.)
     if (note.locked && !unlockedIds.has(note.id) && !(view === 'locked' && lockedPageUnlocked)) {
-      requestPattern('verify', 'Buka catatan terkunci', { kind: 'open-note', note });
+      requestPattern('verify', t('notes.unlockLocked'), { kind: 'open-note', note });
       return;
     }
     onOpenEditor(note);
@@ -460,7 +515,7 @@ export default function NotesScreen({
   const lockSelected = () => {
     if (selectedIds.size === 0) return;
     if (!lockHash) {
-      requestPattern('create', 'Buat pola kunci', { kind: 'lock-selected' });
+      requestPattern('create', t('notes.createPattern'), { kind: 'lock-selected' });
       return;
     }
     selectedIds.forEach((id) => updateNote(id, { locked: true }));
@@ -479,12 +534,14 @@ export default function NotesScreen({
     if (selectedIds.size === 0) return;
     const count = selectedIds.size;
     Alert.alert(
-      'Hapus catatan?',
-      `${count} catatan akan dipindah ke Sampah dan bisa dipulihkan.`,
+      t('notes.deleteTitle'),
+      count === 1
+        ? t('notes.deleteSelectedMessageOne')
+        : t('notes.deleteSelectedMessage', { count }),
       [
-        { text: 'Batal', style: 'cancel' },
+        { text: t('common.cancel'), style: 'cancel' },
         {
-          text: 'Hapus',
+          text: t('common.delete'),
           style: 'destructive',
           onPress: () => {
             selectedIds.forEach((id) => deleteNote(id));
@@ -500,55 +557,90 @@ export default function NotesScreen({
     const selected = selectedIds.has(n.id);
     const firstPhoto = n.photos?.[0];
     const photoCount = n.photos?.length ?? 0;
+    // Kartu pastel bento (v2.1.8): nada stabil dari id catatan, teks
+    // selalu `pastel.text` supaya terbaca di mode terang maupun gelap.
+    const tone = toneForId(n.id);
+    const pastel = theme.pastel[tone];
     return (
       <TouchableOpacity
         key={n.id}
         style={[
           styles.noteCard,
           {
-            backgroundColor: selected ? theme.chipBg : theme.card,
-            borderColor: selected ? BLUE : theme.border,
-            borderWidth: selected ? 2 : 1,
+            backgroundColor: pastel.bg,
+            // Multi-pilih jelas: border aksen tebal saat terpilih.
+            // Ketebalan tetap 2 supaya kartu tidak bergeser.
+            borderColor: selected ? theme.accentSolid : 'transparent',
+            shadowColor: theme.shadow,
           },
         ]}
         onPress={() => openNote(n)}
         onLongPress={() => startSelect(n.id)}
-        delayLongPress={350}>
-        {selected ? (
-          <View style={[styles.checkBadge, { backgroundColor: BLUE }]}>
-            <Check size={14} color="#fff" />
+        delayLongPress={350}
+        activeOpacity={0.85}>
+        {selectMode ? (
+          <View style={styles.checkBadge}>
+            <CheckBox checked={selected} onPress={() => toggleSelect(n.id)} size={26} />
+          </View>
+        ) : n.pinned ? (
+          // Penanda pin jelas: lencana lingkaran kartu di sudut kanan
+          // atas dengan ikon pin terisi warna teks pastel.
+          <View style={[styles.pinBadge, { backgroundColor: theme.card }]}>
+            <Pin size={14} color={pastel.text} fill={pastel.text} />
           </View>
         ) : null}
         {locked ? (
           <>
-            <Lock size={22} color={theme.muted} />
-            <Text style={[styles.noteTitle, { color: theme.text }]}>Catatan terkunci</Text>
-            <Text style={[styles.noteSnippet, { color: theme.muted }]}>
-              Ketuk dan gambar pola untuk membuka.
+            <IconChip icon={Lock} tone={tone} size={44} />
+            <Text
+              style={[styles.noteTitle, styles.noteTitleSpaced, { color: pastel.text }]}>
+              {t('notes.lockedTitle')}
             </Text>
-            <Text style={[styles.noteMeta, { color: theme.muted }]}>
-              {n.topic} · {formatDateShort(n.updatedAt)}
+            <Text style={[styles.noteSnippet, { color: pastel.text, opacity: 0.78 }]}>
+              {t('notes.lockedCardHint')}
             </Text>
+            <View style={styles.noteFoot}>
+              <View style={[styles.topicChip, { backgroundColor: theme.card }]}>
+                <Text style={[styles.topicChipText, { color: pastel.text }]} numberOfLines={1}>
+                  {topicLabel(n.topic)}
+                </Text>
+              </View>
+              <Text style={[styles.noteMeta, { color: pastel.text, opacity: 0.78 }]}>
+                {formatDateShort(n.updatedAt, language)}
+              </Text>
+            </View>
           </>
         ) : (
           <>
             {firstPhoto ? <NotePhotoThumb uri={firstPhoto} /> : null}
-            <Text style={[styles.noteTitle, { color: theme.text }]} numberOfLines={2}>
+            <Text
+              style={[
+                styles.noteTitle,
+                n.pinned || selectMode ? styles.noteTitleSpaced : undefined,
+                { color: pastel.text },
+              ]}
+              numberOfLines={2}>
               {n.title}
             </Text>
-            <Text style={[styles.noteSnippet, { color: theme.muted }]} numberOfLines={4}>
-              {n.body || 'Tidak ada isi.'}
+            <Text
+              style={[styles.noteSnippet, { color: pastel.text, opacity: 0.78 }]}
+              numberOfLines={4}>
+              {n.body || t('notes.noBody')}
             </Text>
             <View style={styles.noteFoot}>
-              <Text style={[styles.noteMeta, { color: theme.muted }]}>
-                {n.topic} · {formatDateShort(n.updatedAt)}
-                {photoCount > 1 ? ` · ${photoCount} foto` : ''}
-              </Text>
+              <View style={[styles.topicChip, { backgroundColor: theme.card }]}>
+                <Text style={[styles.topicChipText, { color: pastel.text }]} numberOfLines={1}>
+                  {topicLabel(n.topic)}
+                </Text>
+              </View>
               <View style={styles.noteFootIcons}>
-                {n.pinned ? <Pin size={14} color={theme.accent} /> : null}
-                {n.locked ? <Lock size={14} color={theme.accent} /> : null}
+                {n.locked ? <Lock size={14} color={pastel.text} /> : null}
               </View>
             </View>
+            <Text style={[styles.noteMeta, { color: pastel.text, opacity: 0.78 }]}>
+              {formatDateShort(n.updatedAt, language)}
+              {photoCount > 1 ? ` · ${t('notes.photoCount', { count: photoCount })}` : ''}
+            </Text>
           </>
         )}
       </TouchableOpacity>
@@ -556,17 +648,22 @@ export default function NotesScreen({
   };
 
   const viewTitle =
-    view === 'locked' ? 'Catatan terkunci' : view === 'trash' ? 'Baru dihapus' : 'Catatan';
+    view === 'locked'
+      ? t('notes.lockedTitle')
+      : view === 'trash'
+        ? t('notes.trashTitle')
+        : t('tab.notes');
   const viewSubtitle =
     view === 'locked'
-      ? 'Semua catatan yang kamu kunci dengan pola.'
+      ? t('notes.subtitleLocked')
       : view === 'trash'
-        ? 'Catatan yang dihapus bisa dipulihkan dari sini.'
-        : 'Catatan bebas per topik / proyek. Ketuk kartu untuk membuka.';
+        ? t('notes.subtitleTrash')
+        : t('notes.subtitleList');
 
   const drawerItem = (
     label: string,
-    icon: React.ReactNode,
+    icon: React.ComponentProps<typeof IconChip>['icon'],
+    tone: PastelTone,
     active: boolean,
     onPress: () => void,
     badge?: string,
@@ -574,99 +671,176 @@ export default function NotesScreen({
     <TouchableOpacity
       style={[
         styles.drawerItem,
-        { backgroundColor: active ? theme.chipBg : 'transparent' },
+        { backgroundColor: active ? theme.accentSolid : theme.chipBg },
       ]}
-      onPress={onPress}>
-      {icon}
+      onPress={onPress}
+      activeOpacity={0.85}>
+      <IconChip icon={icon} tone={tone} size={40} />
       <Text
         style={[
           styles.drawerItemText,
-          { color: active ? theme.accent : theme.text },
+          { color: active ? theme.onAccent : theme.text },
         ]}>
         {label}
       </Text>
       {badge ? (
-        <Text style={[styles.drawerBadge, { color: theme.muted }]}>{badge}</Text>
+        <View
+          style={[
+            styles.drawerBadge,
+            { backgroundColor: active ? theme.card : theme.accentSoft },
+          ]}>
+          <Text
+            style={[
+              styles.drawerBadgeText,
+              { color: theme.accent },
+            ]}>
+            {badge}
+          </Text>
+        </View>
       ) : null}
+    </TouchableOpacity>
+  );
+
+  /** Pill halaman (Semua / Terkunci / Sampah): pastel, aktif = aksen.
+   *  Handler-nya persis handler drawer yang sama (termasuk pola untuk
+   *  halaman terkunci) — ini hanya penyajian visual tambahan. */
+  const pagePill = (
+    label: string,
+    tone: Exclude<PastelTone, 'accent'>,
+    active: boolean,
+    onPress: () => void,
+  ) => (
+    <TouchableOpacity
+      style={[
+        styles.pagePill,
+        {
+          backgroundColor: active ? theme.accentSolid : theme.pastel[tone].bg,
+          shadowColor: theme.shadow,
+        },
+      ]}
+      onPress={onPress}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}>
+      <Text
+        style={[
+          styles.pagePillText,
+          { color: active ? theme.onAccent : theme.pastel[tone].text },
+        ]}>
+        {label}
+      </Text>
     </TouchableOpacity>
   );
 
   return (
     <View style={styles.root}>
-      <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        onScroll={onScroll}
+        scrollEventThrottle={16}>
         <SectionTitle
           title={viewTitle}
-          subtitle={selectMode ? `${selectedIds.size} catatan dipilih` : viewSubtitle}
+          subtitle={
+            selectMode
+              ? selectedIds.size === 1
+                ? t('notes.selectedCountOne')
+                : t('notes.selectedCount', { count: selectedIds.size })
+              : viewSubtitle
+          }
           action={
             <View style={styles.headerActions}>
               {selectMode ? (
                 <TouchableOpacity
-                  style={[styles.iconButton, { backgroundColor: theme.card, borderColor: theme.border }]}
+                  style={[styles.iconButton, { backgroundColor: theme.card, borderColor: theme.glassBorder, shadowColor: theme.shadow }]}
                   onPress={clearSelection}
-                  accessibilityLabel="Batalkan pilihan">
+                  accessibilityLabel={t('notes.clearSelectionLabel')}>
                   <X size={18} color={theme.text} />
                 </TouchableOpacity>
               ) : null}
               <TouchableOpacity
-                style={[styles.iconButton, { backgroundColor: theme.card, borderColor: theme.border }]}
+                style={[styles.iconButton, { backgroundColor: theme.card, borderColor: theme.glassBorder, shadowColor: theme.shadow }]}
                 onPress={() => setDrawerOpen(true)}
-                accessibilityLabel="Buka menu catatan">
+                accessibilityLabel={t('notes.openMenuLabel')}>
                 <PanelLeft size={18} color={theme.text} />
               </TouchableOpacity>
             </View>
           }
         />
 
+        {/* Pill halaman: Semua / Catatan terkunci / Sampah. */}
+        <View style={styles.pagePillRow}>
+          {pagePill(t('notes.all'), 'blue', view === 'list', goToList)}
+          {pagePill(t('notes.lockedTitle'), 'purple', view === 'locked', goToLockedPage)}
+          {pagePill(t('notes.trashPill'), 'pink', view === 'trash', goToTrash)}
+        </View>
+
         {view === 'trash' ? (
           <>
             <Text style={[styles.trashNote, { color: theme.muted }]}>
-              Catatan di Sampah terhapus permanen secara otomatis setelah 30 hari.
+              {t('notes.trashNote')}
             </Text>
             {trashNotes.length === 0 ? (
               <EmptyState
-                icon={<Trash2 size={40} color={theme.muted} />}
-                title="Sampah kosong"
-                subtitle="Catatan yang dihapus akan muncul di sini."
+                icon={<Trash2 size={36} color={theme.accent} />}
+                title={t('notes.trashEmptyTitle')}
+                subtitle={t('notes.trashEmptySubtitle')}
               />
             ) : (
-              trashNotes.map((n) => (
-                <Card key={n.id} style={styles.trashCard}>
+              trashNotes.map((n) => {
+                const pastel = theme.pastel[toneForId(n.id)];
+                const hideLockedDetails = n.locked && !lockedPageUnlocked;
+                const trashTitle = hideLockedDetails ? t('notes.lockedTitle') : n.title;
+                return (
+                <Card key={n.id} pastel={toneForId(n.id)} style={styles.trashCard}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.noteTitle, { color: theme.text }]}>{n.title}</Text>
-                    <Text style={[styles.noteMeta, { color: theme.muted }]}>
-                      Dihapus {n.deletedAt ? formatDateShort(n.deletedAt) : ''} · {n.topic}
+                    <Text style={[styles.noteTitle, { color: pastel.text }]}>{trashTitle}</Text>
+                    <Text style={[styles.noteMeta, { color: pastel.text, opacity: 0.78 }]}>
+                      {t('notes.deletedMeta', {
+                        date: n.deletedAt ? formatDateShort(n.deletedAt, language) : '',
+                        topic: hideLockedDetails ? t('notes.lockedTitle') : topicLabel(n.topic),
+                      })}
                     </Text>
                   </View>
                   <View style={styles.trashActions}>
                     <TouchableOpacity
-                      style={[styles.trashAction, { backgroundColor: '#DBEAFE' }]}
+                      style={[styles.trashAction, { backgroundColor: theme.card }]}
                       onPress={() => restoreNote(n.id)}>
-                      <RotateCcw size={14} color="#1D4ED8" />
-                      <Text style={[styles.trashActionText, { color: '#1D4ED8' }]}>Pulihkan</Text>
+                      <RotateCcw size={14} color={theme.accent} />
+                      <Text style={[styles.trashActionText, { color: theme.accent }]}>{t('notes.restore')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={[styles.trashAction, { backgroundColor: '#FEE2E2' }]}
+                      style={[styles.trashAction, { backgroundColor: theme.card }]}
                       onPress={() =>
-                        Alert.alert('Hapus permanen?', `"${n.title}" akan dihapus selamanya.`, [
-                          { text: 'Batal', style: 'cancel' },
-                          { text: 'Hapus', style: 'destructive', onPress: () => deleteNoteForever(n.id) },
-                        ])
+                        Alert.alert(
+                          t('notes.deleteForeverTitle'),
+                          t('notes.deleteForeverMessage', { title: trashTitle }),
+                          [
+                            { text: t('common.cancel'), style: 'cancel' },
+                            {
+                              text: t('common.delete'),
+                              style: 'destructive',
+                              onPress: () => deleteNoteForever(n.id),
+                            },
+                          ],
+                        )
                       }>
                       <Trash2 size={14} color={theme.danger} />
-                      <Text style={[styles.trashActionText, { color: theme.danger }]}>Hapus</Text>
+                      <Text style={[styles.trashActionText, { color: theme.danger }]}>{t('common.delete')}</Text>
                     </TouchableOpacity>
                   </View>
                 </Card>
-              ))
+                );
+              })
             )}
           </>
         ) : view === 'locked' ? (
           <>
-            <View style={[styles.searchBox, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
+            <View style={[styles.searchBox, { backgroundColor: theme.card, borderColor: theme.glassBorder, shadowColor: theme.shadow }]}>
               <Search size={16} color={theme.muted} />
               <TextInput
                 style={[styles.searchInput, { color: theme.text }]}
-                placeholder="Cari catatan terkunci..."
+                placeholder={t('notes.searchLockedPlaceholder')}
                 placeholderTextColor={theme.muted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -674,15 +848,15 @@ export default function NotesScreen({
             </View>
             {!lockedPageUnlocked ? (
               <EmptyState
-                icon={<Lock size={40} color={theme.muted} />}
-                title="Catatan terkunci"
-                subtitle="Buka lewat menu untuk memasukkan pola."
+                icon={<Lock size={36} color={theme.accent} />}
+                title={t('notes.lockedTitle')}
+                subtitle={t('notes.lockedOpenHint')}
               />
             ) : lockedList.length === 0 ? (
               <EmptyState
-                icon={<Lock size={40} color={theme.muted} />}
-                title="Belum ada catatan terkunci"
-                subtitle="Kunci catatan dari daftar utama dengan tekan lama, lalu pilih ikon gembok."
+                icon={<Lock size={36} color={theme.accent} />}
+                title={t('notes.lockedEmptyTitle')}
+                subtitle={t('notes.lockedEmptySubtitle')}
               />
             ) : (
               <View style={styles.grid}>{lockedList.map((n) => noteCard(n, true))}</View>
@@ -691,45 +865,57 @@ export default function NotesScreen({
         ) : (
           <>
             {/* Pencarian (judul / isi / topik). */}
-            <View style={[styles.searchBox, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
+            <View style={[styles.searchBox, { backgroundColor: theme.card, borderColor: theme.glassBorder, shadowColor: theme.shadow }]}>
               <Search size={16} color={theme.muted} />
               <TextInput
                 style={[styles.searchInput, { color: theme.text }]}
-                placeholder="Cari catatan..."
+                placeholder={t('notes.searchPlaceholder')}
                 placeholderTextColor={theme.muted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
               />
               {searchQuery !== '' ? (
-                <TouchableOpacity onPress={() => setSearchQuery('')} accessibilityLabel="Hapus pencarian">
+                <TouchableOpacity onPress={() => setSearchQuery('')} accessibilityLabel={t('notes.clearSearchLabel')}>
                   <X size={16} color={theme.muted} />
                 </TouchableOpacity>
               ) : null}
             </View>
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicRow}>
-              {topics.map((t) => (
-                <TouchableOpacity
-                  key={t}
-                  style={[
-                    styles.topicButton,
-                    {
-                      backgroundColor: topicFilter === t ? BLUE : theme.card,
-                      borderColor: topicFilter === t ? BLUE : theme.border,
-                    },
-                  ]}
-                  onPress={() => setTopicFilter(t)}>
-                  <Text style={[styles.topicText, { color: topicFilter === t ? '#fff' : theme.text }]}>
-                    {t}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+              {topics.map((topicName) => {
+                const tone = toneForId(topicName);
+                const active = topicFilter === topicName;
+                return (
+                  <TouchableOpacity
+                    key={topicName}
+                    style={[
+                      styles.topicButton,
+                      {
+                        backgroundColor: active
+                          ? theme.accentSolid
+                          : theme.pastel[tone].bg,
+                      },
+                    ]}
+                    onPress={() => setTopicFilter(topicName)}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}>
+                    <Text
+                      style={[
+                        styles.topicText,
+                        { color: active ? theme.onAccent : theme.pastel[tone].text },
+                      ]}>
+                      {topicName === 'Semua' ? t('notes.all') : topicLabel(topicName)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
 
             <View style={{ marginTop: 12 }}>
               <PrimaryButton
-                label="Catatan baru"
-                icon={<Plus size={18} color="#fff" />}
+                label={t('notes.newNote')}
+                icon={<Plus size={18} color={theme.onAccent} />}
                 onPress={() => {
                   clearSelection();
                   onOpenEditor(null);
@@ -739,12 +925,10 @@ export default function NotesScreen({
 
             {notes.length === 0 ? (
               <EmptyState
-                icon={<NotebookPen size={40} color={theme.muted} />}
-                title="Belum ada catatan"
+                icon={<NotebookPen size={36} color={theme.accent} />}
+                title={t('notes.emptyTitle')}
                 subtitle={
-                  searchQuery
-                    ? 'Tidak ada catatan yang cocok dengan pencarian.'
-                    : 'Tulis catatan pertamamu dengan tombol di atas.'
+                  searchQuery ? t('notes.emptySearchSubtitle') : t('notes.emptySubtitle')
                 }
               />
             ) : (
@@ -767,37 +951,38 @@ export default function NotesScreen({
             styles.floatBar,
             {
               backgroundColor: theme.card,
-              borderColor: theme.border,
+              borderColor: theme.glassBorder,
+              shadowColor: theme.shadow,
               bottom: insets.bottom + 98,
             },
           ]}>
           <TouchableOpacity
             style={styles.floatButton}
             onPress={clearSelection}
-            accessibilityLabel="Batalkan pilihan">
+            accessibilityLabel={t('notes.clearSelectionLabel')}>
             <X size={20} color={theme.muted} />
           </TouchableOpacity>
           <Text style={[styles.floatCount, { color: theme.text }]}>
-            {selectedIds.size} dipilih
+            {t('notes.selectedFloat', { count: selectedIds.size })}
           </Text>
           <View style={{ flex: 1 }} />
           <TouchableOpacity
-            style={[styles.floatButton, { backgroundColor: theme.chipBg }]}
+            style={styles.floatButton}
             onPress={lockSelected}
-            accessibilityLabel="Kunci catatan yang dipilih">
-            <Lock size={20} color={theme.accent} />
+            accessibilityLabel={t('notes.lockSelectedLabel')}>
+            <IconChip icon={Lock} tone="purple" size={44} />
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.floatButton, { backgroundColor: theme.chipBg }]}
+            style={styles.floatButton}
             onPress={pinSelected}
-            accessibilityLabel="Pin catatan yang dipilih">
-            <Pin size={20} color={theme.accent} />
+            accessibilityLabel={t('notes.pinSelectedLabel')}>
+            <IconChip icon={Pin} tone="yellow" size={44} />
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.floatButton, { backgroundColor: '#FEE2E2' }]}
+            style={styles.floatButton}
             onPress={deleteSelected}
-            accessibilityLabel="Hapus catatan yang dipilih">
-            <Trash2 size={20} color={theme.danger} />
+            accessibilityLabel={t('notes.deleteSelectedLabel')}>
+            <IconChip icon={Trash2} tone="pink" size={44} />
           </TouchableOpacity>
         </View>
       ) : null}
@@ -809,43 +994,57 @@ export default function NotesScreen({
             style={styles.scrim}
             activeOpacity={1}
             onPress={() => setDrawerOpen(false)}
-            accessibilityLabel="Tutup menu"
+            accessibilityLabel={t('notes.closeMenuLabel')}
           />
-          <View style={[styles.drawer, { backgroundColor: theme.card, paddingTop: insets.top + 16 }]}>
+          <View
+            style={[
+              styles.drawer,
+              {
+                backgroundColor: theme.card,
+                paddingTop: insets.top + 16,
+                shadowColor: theme.shadow,
+              },
+            ]}>
             <View style={styles.drawerHeader}>
-              <NotebookPen size={22} color={theme.accent} />
-              <Text style={[styles.drawerTitle, { color: theme.text }]}>Catatan</Text>
+              <IconChip icon={NotebookPen} tone="purple" size={44} />
+              <Text style={[styles.drawerTitle, { color: theme.text }]}>{t('tab.notes')}</Text>
               <View style={{ flex: 1 }} />
               <TouchableOpacity
-                style={[styles.iconButton, { backgroundColor: theme.chipBg }]}
+                style={[
+                  styles.iconButton,
+                  { backgroundColor: theme.chipBg, borderColor: theme.glassBorder },
+                ]}
                 onPress={() => setDrawerOpen(false)}
-                accessibilityLabel="Tutup menu">
+                accessibilityLabel={t('notes.closeMenuLabel')}>
                 <X size={18} color={theme.text} />
               </TouchableOpacity>
             </View>
             {drawerItem(
-              'Semua catatan',
-              <LayoutList size={20} color={view === 'list' ? theme.accent : theme.text} />,
+              t('notes.allNotes'),
+              LayoutList,
+              'blue',
               view === 'list',
               goToList,
               unlockedNotes.length > 0 ? String(unlockedNotes.length) : undefined,
             )}
             {drawerItem(
-              'Catatan terkunci',
-              <Lock size={20} color={view === 'locked' ? theme.accent : theme.text} />,
+              t('notes.lockedTitle'),
+              Lock,
+              'purple',
               view === 'locked',
               goToLockedPage,
               lockedNotes.length > 0 ? String(lockedNotes.length) : undefined,
             )}
             {drawerItem(
-              'Baru dihapus',
-              <Trash2 size={20} color={view === 'trash' ? theme.accent : theme.text} />,
+              t('notes.trashTitle'),
+              Trash2,
+              'pink',
               view === 'trash',
               goToTrash,
               trashNotes.length > 0 ? String(trashNotes.length) : undefined,
             )}
             <Text style={[styles.drawerHint, { color: theme.muted }]}>
-              Ketuk di luar menu untuk menutup.
+              {t('notes.drawerHint')}
             </Text>
           </View>
         </View>
@@ -883,16 +1082,19 @@ export default function NotesScreen({
           setSecurityAnswer('');
           setSecurityError('');
         }}>
-        <Text style={[styles.modalTitle, { color: theme.text }]}>Ambil kata sandi</Text>
+        <Text style={[styles.modalTitle, { color: theme.text }]}>{t('notes.recoverTitle')}</Text>
         <Text style={[styles.modalSub, { color: theme.muted }]}>
-          Jawab pertanyaan keamanan yang kamu pilih saat membuat pola.
+          {t('notes.recoverSubtitle')}
         </Text>
         <Text style={[styles.securityQuestion, { color: theme.text }]}>
-          {getSecurityQuestion(state.lockSecurityQuestionId)?.text ?? ''}
+          {(() => {
+            const question = getSecurityQuestion(state.lockSecurityQuestionId);
+            return question ? securityQuestionLabel(question.id, question.text) : '';
+          })()}
         </Text>
         <TextInput
           style={[styles.securityInput, { backgroundColor: theme.inputBg, borderColor: theme.border, color: theme.text }]}
-          placeholder="Jawabanmu"
+          placeholder={t('notes.answerPlaceholder')}
           placeholderTextColor={theme.muted}
           value={securityAnswer}
           onChangeText={(v) => {
@@ -912,12 +1114,12 @@ export default function NotesScreen({
               setSecurityAnswer('');
               setSecurityError('');
             }}>
-            <Text style={[styles.securityButtonText, { color: theme.text }]}>Batal</Text>
+            <Text style={[styles.securityButtonText, { color: theme.text }]}>{t('common.cancel')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.securityButton, { backgroundColor: BLUE, flex: 1 }]}
+            style={[styles.securityButton, { backgroundColor: theme.accentSolid, flex: 1 }]}
             onPress={submitRecoveryAnswer}>
-            <Text style={[styles.securityButtonText, { color: '#fff' }]}>Periksa jawaban</Text>
+            <Text style={[styles.securityButtonText, { color: theme.onAccent }]}>{t('notes.checkAnswer')}</Text>
           </TouchableOpacity>
         </View>
       </CenteredModal>
@@ -926,10 +1128,9 @@ export default function NotesScreen({
           SATU lalu isi jawabannya, lalu Simpan. Muncul langsung setelah
           pola baru dibuat, atau saat mengatur pertanyaan untuk pertama kali. */}
       <CenteredModal visible={securityModal?.kind === 'setup'} onClose={cancelSecuritySetup}>
-        <Text style={[styles.modalTitle, { color: theme.text }]}>Pilih pertanyaan keamanan</Text>
+        <Text style={[styles.modalTitle, { color: theme.text }]}>{t('notes.securitySetupTitle')}</Text>
         <Text style={[styles.modalSub, { color: theme.muted }]}>
-          Pilih satu pertanyaan dan isi jawabannya. Jawaban ini dipakai
-          untuk memulihkan polamu bila kamu lupa.
+          {t('notes.securitySetupSubtitle')}
         </Text>
         {SECURITY_QUESTIONS.map((q) => {
           const selected = selectedQuestionId === q.id;
@@ -939,8 +1140,8 @@ export default function NotesScreen({
               style={[
                 styles.securityOption,
                 {
-                  backgroundColor: selected ? theme.chipBg : 'transparent',
-                  borderColor: selected ? BLUE : theme.border,
+                  backgroundColor: selected ? theme.accentSoft : theme.inputBg,
+                  borderColor: selected ? theme.accentSolid : theme.border,
                 },
               ]}
               onPress={() => setSelectedQuestionId(q.id)}>
@@ -948,18 +1149,18 @@ export default function NotesScreen({
                 style={[
                   styles.radioDot,
                   {
-                    borderColor: selected ? BLUE : theme.border,
-                    backgroundColor: selected ? BLUE : 'transparent',
+                    borderColor: selected ? theme.accentSolid : theme.border,
+                    backgroundColor: selected ? theme.accentSolid : 'transparent',
                   },
                 ]}
               />
-              <Text style={[styles.securityOptionText, { color: theme.text }]}>{q.text}</Text>
+              <Text style={[styles.securityOptionText, { color: theme.text }]}>{securityQuestionLabel(q.id, q.text)}</Text>
             </TouchableOpacity>
           );
         })}
         <TextInput
           style={[styles.securityInput, { backgroundColor: theme.inputBg, borderColor: theme.border, color: theme.text }]}
-          placeholder="Jawabanmu"
+          placeholder={t('notes.answerPlaceholder')}
           placeholderTextColor={theme.muted}
           value={securityAnswer}
           onChangeText={(v) => {
@@ -975,12 +1176,12 @@ export default function NotesScreen({
           <TouchableOpacity
             style={[styles.securityButton, { backgroundColor: theme.chipBg }]}
             onPress={cancelSecuritySetup}>
-            <Text style={[styles.securityButtonText, { color: theme.text }]}>Batal</Text>
+            <Text style={[styles.securityButtonText, { color: theme.text }]}>{t('common.cancel')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.securityButton, { backgroundColor: BLUE, flex: 1 }]}
+            style={[styles.securityButton, { backgroundColor: theme.accentSolid, flex: 1 }]}
             onPress={submitSecuritySetup}>
-            <Text style={[styles.securityButtonText, { color: '#fff' }]}>Simpan</Text>
+            <Text style={[styles.securityButtonText, { color: theme.onAccent }]}>{t('common.save')}</Text>
           </TouchableOpacity>
         </View>
       </CenteredModal>
@@ -994,94 +1195,151 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', gap: 8 },
   iconButton: {
     alignItems: 'center',
-    borderRadius: 999,
+    borderRadius: 16,
     borderWidth: 1,
-    height: 36,
+    elevation: 2,
+    height: 44,
     justifyContent: 'center',
-    width: 36,
+    shadowOffset: { height: 3, width: 0 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    width: 44,
   },
+  /** Pill halaman Semua / Catatan terkunci / Sampah. */
+  pagePillRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
+  pagePill: {
+    alignItems: 'center',
+    borderRadius: 999,
+    elevation: 2,
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 42,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
+    shadowOffset: { height: 3, width: 0 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+  },
+  pagePillText: { fontFamily: FONT.bold, fontSize: 12, textAlign: 'center' },
   searchBox: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 999,
     borderWidth: 1,
+    elevation: 2,
     flexDirection: 'row',
     gap: 8,
     marginBottom: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    shadowOffset: { height: 3, width: 0 },
+    shadowOpacity: 0.07,
+    shadowRadius: 12,
   },
   searchInput: { flex: 1, fontFamily: FONT.regular, fontSize: 14, paddingVertical: 0 },
-  trashNote: { fontFamily: FONT.regular, fontSize: 12, lineHeight: 17, marginBottom: 10 },
-  trashCard: { alignItems: 'center', flexDirection: 'row', gap: 10, marginTop: 10, padding: 14 },
+  trashNote: { fontFamily: FONT.regular, fontSize: 12, lineHeight: 17, marginBottom: 4 },
+  trashCard: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+    padding: 16,
+  },
   trashActions: { flexDirection: 'row', gap: 8 },
   trashAction: {
     alignItems: 'center',
-    borderRadius: 10,
+    borderRadius: 999,
     flexDirection: 'row',
     gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
   trashActionText: { fontSize: 12, fontFamily: FONT.bold },
   topicRow: { marginBottom: 4 },
   topicButton: {
     alignItems: 'center',
     borderRadius: 999,
-    borderWidth: 1,
     justifyContent: 'center',
     marginRight: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   topicText: {
     fontFamily: FONT.bold,
-    fontSize: 14,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 17,
     textAlign: 'center',
   },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 16 },
   noteCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 6,
-    minHeight: 120,
-    padding: 14,
+    borderRadius: 26,
+    borderWidth: 2,
+    elevation: 2,
+    gap: 8,
+    minHeight: 132,
+    padding: 16,
+    shadowOffset: { height: 4, width: 0 },
+    shadowOpacity: 0.07,
+    shadowRadius: 16,
     width: '48%',
   },
   checkBadge: {
-    alignItems: 'center',
-    borderRadius: 999,
-    height: 24,
-    justifyContent: 'center',
     position: 'absolute',
-    right: 8,
-    top: 8,
-    width: 24,
+    right: 10,
+    top: 10,
     zIndex: 1,
   },
-  notePhoto: { borderRadius: 10, height: 90, width: '100%' },
-  noteTitle: { fontSize: 15, fontFamily: FONT.bold },
-  noteSnippet: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 18 },
-  noteFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 'auto' },
-  noteFootIcons: { flexDirection: 'row', gap: 6 },
-  noteMeta: { fontFamily: FONT.regular, fontSize: 11, marginTop: 2 },
-  /** Bar mengambang multi-pilih: 1 frame, ikon saja, di atas navbar. */
-  floatBar: {
+  pinBadge: {
     alignItems: 'center',
     borderRadius: 999,
+    elevation: 2,
+    height: 28,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: 10,
+    shadowOffset: { height: 2, width: 0 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    top: 10,
+    width: 28,
+    zIndex: 1,
+  },
+  notePhoto: { borderRadius: 18, height: 90, width: '100%' },
+  noteTitle: { fontSize: 15, fontFamily: FONT.extraBold, letterSpacing: -0.2 },
+  noteTitleSpaced: { paddingRight: 32 },
+  noteSnippet: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 18 },
+  noteFoot: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    justifyContent: 'space-between',
+    marginTop: 'auto',
+  },
+  noteFootIcons: { flexDirection: 'row', gap: 6 },
+  topicChip: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    flexShrink: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  topicChipText: { fontFamily: FONT.bold, fontSize: 11, lineHeight: 14 },
+  noteMeta: { fontFamily: FONT.regular, fontSize: 11, marginTop: 2 },
+  /** Bar mengambang multi-pilih: 1 frame membulat, di atas navbar. */
+  floatBar: {
+    alignItems: 'center',
+    borderRadius: 28,
     borderWidth: 1,
     elevation: 8,
     flexDirection: 'row',
-    gap: 6,
+    gap: 8,
     left: 16,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     position: 'absolute',
     right: 16,
-    shadowColor: '#03195b',
-    shadowOffset: { height: 4, width: 0 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
+    shadowOffset: { height: 6, width: 0 },
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
     zIndex: 20,
   },
   floatButton: {
@@ -1091,7 +1349,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 44,
   },
-  floatCount: { fontFamily: FONT.bold, fontSize: 13 },
+  floatCount: { fontFamily: FONT.extraBold, fontSize: 13 },
   /** Drawer 3/4 layar dari kiri + scrim semi-transparan. */
   drawerOverlay: {
     bottom: 0,
@@ -1102,7 +1360,7 @@ const styles = StyleSheet.create({
     zIndex: 30,
   },
   scrim: {
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(12,10,40,0.52)',
     bottom: 0,
     left: 0,
     position: 'absolute',
@@ -1110,57 +1368,77 @@ const styles = StyleSheet.create({
     top: 0,
   },
   drawer: {
+    borderBottomRightRadius: 28,
+    borderTopRightRadius: 28,
     bottom: 0,
+    elevation: 12,
     left: 0,
     paddingHorizontal: 16,
     position: 'absolute',
+    shadowOffset: { height: 0, width: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 24,
     top: 0,
     width: DRAWER_WIDTH,
   },
-  drawerHeader: { alignItems: 'center', flexDirection: 'row', gap: 10, marginBottom: 16 },
-  drawerTitle: { fontSize: 18, fontFamily: FONT.bold },
+  drawerHeader: { alignItems: 'center', flexDirection: 'row', gap: 12, marginBottom: 20 },
+  drawerTitle: { fontSize: 20, fontFamily: FONT.extraBold, letterSpacing: -0.3 },
   drawerItem: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 22,
     flexDirection: 'row',
     gap: 12,
-    marginBottom: 6,
+    marginBottom: 8,
     paddingHorizontal: 12,
-    paddingVertical: 13,
+    paddingVertical: 10,
   },
   drawerItemText: { flex: 1, fontSize: 15, fontFamily: FONT.bold },
-  drawerBadge: { fontSize: 13, fontFamily: FONT.bold },
+  drawerBadge: {
+    borderRadius: 999,
+    minWidth: 28,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  drawerBadgeText: { fontSize: 12, fontFamily: FONT.extraBold, textAlign: 'center' },
   drawerHint: { fontFamily: FONT.regular, fontSize: 12, marginTop: 16 },
   /** Pop-up pemulihan pola (Ambil kata sandi / Pilih pertanyaan). */
-  modalTitle: { fontSize: 17, fontFamily: FONT.bold, marginBottom: 6 },
+  modalTitle: {
+    fontSize: 19,
+    fontFamily: FONT.extraBold,
+    letterSpacing: -0.3,
+    marginBottom: 6,
+  },
   modalSub: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 19, marginBottom: 12 },
-  securityQuestion: { fontSize: 16, fontFamily: FONT.bold, marginBottom: 12 },
+  securityQuestion: { fontSize: 16, fontFamily: FONT.extraBold, marginBottom: 12 },
   securityOption: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 18,
     borderWidth: 1,
     flexDirection: 'row',
     gap: 10,
     marginBottom: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
   radioDot: { borderRadius: 999, borderWidth: 2, height: 18, width: 18 },
   securityOptionText: { flex: 1, fontSize: 14, fontFamily: FONT.bold },
   securityInput: {
-    borderRadius: 10,
+    borderRadius: 16,
     borderWidth: 1,
+    fontFamily: FONT.regular,
+    fontSize: 14,
     marginTop: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
   securityError: { fontFamily: FONT.regular, fontSize: 13, marginTop: 8, textAlign: 'center' },
   securityRow: { flexDirection: 'row', gap: 10, marginTop: 16 },
   securityButton: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 16,
+    justifyContent: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 14,
   },
-  securityButtonText: { fontSize: 14, fontFamily: FONT.bold },
+  securityButtonText: { fontSize: 14, fontFamily: FONT.extraBold },
 });
