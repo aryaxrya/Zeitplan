@@ -34,6 +34,9 @@ const ISC_SUMMARY =
 const OFL_SUMMARY =
   'Font bebas: boleh dipakai, dipelajari, diubah, dan dibagikan. Font tidak boleh dijual sendiri; font yang diubah harus memakai nama berbeda dan tetap berlisensi OFL.';
 
+const CC_BY_SUMMARY =
+  'Boleh dipakai, disalin, diubah, dan dibagikan, termasuk untuk keperluan komersial, selama atribusi kepada pembuatnya dicantumkan dan perubahan yang dibuat ditandai.';
+
 export const LICENSE_GROUPS: LicenseGroup[] = [
   {
     id: 'libraries',
@@ -103,15 +106,15 @@ export const LICENSE_GROUPS: LicenseGroup[] = [
         version: '~58.0.12',
         license: 'MIT',
         source: 'https://github.com/expo/expo',
-        description: 'Memuat font kustom (Plus Jakarta Sans) di aplikasi.',
+        description: 'Memuat font kustom (Inter) di aplikasi.',
         licenseSummary: MIT_SUMMARY,
       },
       {
-        name: '@expo-google-fonts/plus-jakarta-sans',
-        version: '^0.4.2',
+        name: '@expo-google-fonts/inter',
+        version: '^0.4.3',
         license: 'MIT',
         source: 'https://github.com/google/fonts',
-        description: 'Paket font Plus Jakarta Sans (berkas fontnya berlisensi OFL-1.1).',
+        description: 'Paket font Inter (berkas fontnya berlisensi OFL-1.1).',
         licenseSummary: MIT_SUMMARY,
       },
       {
@@ -152,7 +155,7 @@ export const LICENSE_GROUPS: LicenseGroup[] = [
         license: 'MIT',
         source: 'https://github.com/expo/expo',
         description:
-          'Login Google lewat halaman resmi Google di browser sistem. Kata sandi hanya dimasukkan di halaman Google, tidak pernah lewat aplikasi ini.',
+          'Pustaka autentikasi dari ekosistem Expo yang tercantum sebagai dependensi proyek; login Google Zeitplan memakai SDK native.',
         licenseSummary: MIT_SUMMARY,
       },
       {
@@ -160,7 +163,7 @@ export const LICENSE_GROUPS: LicenseGroup[] = [
         version: '^58.1.0',
         license: 'MIT',
         source: 'https://github.com/expo/expo',
-        description: 'Membuka halaman login Google di browser sistem dan kembali ke aplikasi.',
+        description: 'Pustaka browser sistem dari ekosistem Expo yang tercantum sebagai dependensi proyek.',
         licenseSummary: MIT_SUMMARY,
       },
       {
@@ -200,7 +203,7 @@ export const LICENSE_GROUPS: LicenseGroup[] = [
         version: '~58.0.6',
         license: 'MIT',
         source: 'https://github.com/expo/expo',
-        description: 'Efek blur kaca (liquid glass) pada tab bar bawah.',
+        description: 'Pustaka efek blur dari ekosistem Expo yang tercantum sebagai dependensi proyek.',
         licenseSummary: MIT_SUMMARY,
       },
       {
@@ -208,7 +211,7 @@ export const LICENSE_GROUPS: LicenseGroup[] = [
         version: '~58.0.4',
         license: 'MIT',
         source: 'https://github.com/expo/expo',
-        description: 'Gradasi biru liquid glass untuk latar layar, tombol, dan tabel.',
+        description: 'Gradasi pastel untuk latar layar, tombol, kartu cuaca, dan tabel.',
         licenseSummary: MIT_SUMMARY,
       },
       {
@@ -248,8 +251,32 @@ export const LICENSE_GROUPS: LicenseGroup[] = [
         version: '^58.0.16',
         license: 'MIT',
         source: 'https://github.com/expo/expo',
-        description: 'Mengonversi gambar QRIS Traktir admin dari JPG ke PNG saat disimpan ke galeri.',
+        description: 'Pustaka pengolahan gambar dari ekosistem Expo yang tercantum sebagai dependensi proyek.',
         licenseSummary: MIT_SUMMARY,
+      },
+      {
+        name: '@react-native-google-signin/google-signin',
+        version: '^17.0.0',
+        license: 'MIT',
+        source: 'https://github.com/react-native-google-signin/google-signin',
+        description: 'Login Google native di Android untuk membuktikan identitas akun.',
+        licenseSummary: MIT_SUMMARY,
+      },
+      {
+        name: 'expo-document-picker',
+        version: '~58.0.5',
+        license: 'MIT',
+        source: 'https://github.com/expo/expo',
+        description: 'Memilih file cadangan JSON saat memulihkan data.',
+        licenseSummary: MIT_SUMMARY,
+      },
+      {
+        name: 'xlsx (SheetJS)',
+        version: '^0.18.5',
+        license: 'Apache-2.0',
+        source: 'https://sheetjs.com',
+        description: 'Membuat file Excel (.xlsx) dari tabel jadwal bersama.',
+        licenseSummary: APACHE_SUMMARY,
       },
       {
         name: 'typescript',
@@ -266,11 +293,11 @@ export const LICENSE_GROUPS: LicenseGroup[] = [
     title: 'Font',
     items: [
       {
-        name: 'Plus Jakarta Sans',
+        name: 'Inter',
         license: 'OFL-1.1',
         source: 'https://github.com/google/fonts',
         description:
-          'Font utama aplikasi. Font modern yang dirancang oleh Tokotype untuk kota Jakarta, dipakai untuk semua teks di Zeitplan.',
+          'Font utama aplikasi. Font antarmuka yang dirancang oleh Rasmus Andersson, dipakai untuk semua teks di Zeitplan.',
         licenseSummary: OFL_SUMMARY,
       },
     ],
@@ -297,4 +324,103 @@ export const LICENSE_GROUPS: LicenseGroup[] = [
       },
     ],
   },
+  {
+    id: 'data',
+    title: 'Data',
+    items: [
+      {
+        name: 'Open-Meteo (data cuaca)',
+        license: 'CC BY 4.0',
+        source: 'https://open-meteo.com',
+        description:
+          'Data cuaca dan pencarian kota untuk Smart Weather Card di Beranda. Kota dipilih manual oleh pengguna; yang terkirim ke Open-Meteo hanya nama kota yang dicari dan koordinat kota terpilih, tanpa akun dan tanpa izin lokasi.',
+        licenseSummary: CC_BY_SUMMARY,
+      },
+    ],
+  },
 ];
+
+
+const MIT_SUMMARY_EN =
+  'May be used, copied, modified, and distributed, including commercially, provided the copyright and license notices are included. Provided "as is", without warranty.';
+const APACHE_SUMMARY_EN =
+  'May be used, modified, and distributed, including commercially, provided copyright, license, and change notices are included. It also grants a patent license from contributors.';
+const ISC_SUMMARY_EN =
+  'May be used, copied, modified, and distributed for any purpose, with or without fee, provided the copyright and permission notices are included. Provided "as is", without warranty.';
+const OFL_SUMMARY_EN =
+  'Free font: may be used, studied, modified, and distributed. The font itself may not be sold; modified fonts must use a different name and remain under the OFL.';
+const CC_BY_SUMMARY_EN =
+  'May be used, copied, modified, and distributed, including commercially, provided attribution is given and changes are indicated.';
+
+const DESCRIPTION_EN: Record<string, string> = {
+  expo: 'React Native framework: development tools, Metro bundler, and build services.',
+  react: 'User-interface library for building app components.',
+  'react-native': 'Framework for native mobile apps with JavaScript/TypeScript.',
+  '@react-native-async-storage/async-storage':
+    'Local key-value storage on the phone for schedule, task, and note data.',
+  'react-native-safe-area-context':
+    'Handles screen safe areas (notch and status bar) so content is not covered.',
+  'expo-asset': 'Loads and manages app assets such as icons, splash, and images.',
+  'expo-status-bar': 'Controls the status bar appearance for light/dark themes.',
+  'expo-font': 'Loads the custom Inter font in the app.',
+  '@expo-google-fonts/inter': 'Inter font package (the font files are OFL-1.1).',
+  'lucide-react-native': 'Vector icon set (Lucide) for the tab bar, buttons, and screens.',
+  'react-native-svg': 'Renders SVG icons (used by lucide-react-native).',
+  '@expo/vector-icons': 'Vector icon collection, including Material Icons.',
+  'babel-preset-expo': 'Babel preset that transforms TypeScript/JSX code during bundling.',
+  'expo-auth-session':
+    'Authentication library from the Expo ecosystem listed as a project dependency; Zeitplan Google sign-in uses the native SDK.',
+  'expo-web-browser':
+    'System-browser library from the Expo ecosystem listed as a project dependency.',
+  'expo-notifications': 'Requests notification permission and schedules system reminders.',
+  'expo-image-picker': 'Picks and crops profile and note photos from the phone gallery.',
+  '@react-native-community/datetimepicker':
+    'Native date and time picker for task deadlines and event times.',
+  'expo-clipboard': 'Copies exported JSON data to the clipboard.',
+  'expo-blur': 'Blur-effect library from the Expo ecosystem listed as a project dependency.',
+  'expo-linear-gradient': 'Pastel gradients for screen backgrounds, buttons, weather card, and tables.',
+  'expo-media-library': 'Saves generated PNG images to the phone gallery.',
+  'expo-sharing': 'Shares backup files, images, Excel files, and schedule links with other apps.',
+  'expo-file-system': 'Writes backup, Excel, note-photo, and Android home-screen widget files.',
+  'react-native-view-shot': 'Captures the weekly table and streak card as PNG images.',
+  'expo-image-manipulator':
+    'Image-processing library from the Expo ecosystem listed as a project dependency.',
+  '@react-native-google-signin/google-signin':
+    'Native Google sign-in on Android to verify account identity.',
+  'expo-document-picker': 'Picks a JSON backup file when restoring data.',
+  'xlsx (SheetJS)': 'Creates Excel (.xlsx) files from shared schedule tables.',
+  typescript: 'Static type checker for TypeScript code (development time).',
+  Inter: 'Main app font, designed by Rasmus Andersson and used for all Zeitplan text.',
+  'Material Icons (Rounded)':
+    'Google Material Design icon set, Rounded style, used for settings buttons and other app icons.',
+  'Lucide icons':
+    'Open-source icon set derived from Feather, used for the tab bar and most app icons.',
+  'Open-Meteo (data cuaca)':
+    'Weather and city-search data for the Home Smart Weather Card. The city is chosen manually; only the searched city name and selected coordinates are sent to Open-Meteo, with no account and no location permission.',
+};
+
+/** Deskripsi + ringkasan lisensi mengikuti bahasa aplikasi. */
+export function localizedLicenseText(
+  item: LicenseItem,
+  language: 'id' | 'en',
+): { description: string; licenseSummary: string } {
+  if (language !== 'en') {
+    return { description: item.description, licenseSummary: item.licenseSummary };
+  }
+  const summary =
+    item.licenseSummary === MIT_SUMMARY
+      ? MIT_SUMMARY_EN
+      : item.licenseSummary === APACHE_SUMMARY
+        ? APACHE_SUMMARY_EN
+        : item.licenseSummary === ISC_SUMMARY
+          ? ISC_SUMMARY_EN
+          : item.licenseSummary === OFL_SUMMARY
+            ? OFL_SUMMARY_EN
+            : item.licenseSummary === CC_BY_SUMMARY
+              ? CC_BY_SUMMARY_EN
+              : item.licenseSummary;
+  return {
+    description: DESCRIPTION_EN[item.name] ?? item.description,
+    licenseSummary: summary,
+  };
+}
