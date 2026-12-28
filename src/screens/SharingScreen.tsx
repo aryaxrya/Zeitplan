@@ -19,7 +19,7 @@ import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View 
 import { ChevronRight, Link2, Plus, Trash2, Users } from 'lucide-react-native';
 import { useTheme, useZeitplan } from '../lib/store';
 import { formatDateShort } from '../lib/dates';
-import { Card, EmptyState, FONT, PrimaryButton, CenteredModal, SubPageHeader } from '../components/ui';
+import { Card, EmptyState, FONT, IconChip, PrimaryButton, CenteredModal, SubPageHeader } from '../components/ui';
 import SharedScheduleEditorScreen from './SharedScheduleEditorScreen';
 import ImportedScheduleScreen from './ImportedScheduleScreen';
 
@@ -43,6 +43,8 @@ export default function SharingScreen({
     createSharedSchedule,
     deleteSharedSchedule,
     deleteImportedSchedule,
+    t,
+    language,
   } = useZeitplan();
   const { theme } = useTheme();
 
@@ -63,14 +65,14 @@ export default function SharingScreen({
 
   const headerTitle =
     view === 'mine'
-      ? 'Buat jadwal bersama'
+      ? t('sharing.createTitle')
       : view === 'editor'
-        ? editingSchedule?.name ?? 'Ubah jadwal bersama'
+        ? editingSchedule?.name ?? t('sharing.editTitle')
         : view === 'imported'
-          ? 'Jadwal yang dibagikan'
+          ? t('sharing.sharedTitle')
           : view === 'importedTable'
-            ? viewingImported?.name ?? 'Jadwal yang dibagikan'
-            : 'Berbagi jadwal';
+            ? viewingImported?.name ?? t('sharing.sharedTitle')
+            : t('sharing.title');
 
   const headerBack = () => {
     if (view === 'editor') setView('mine');
@@ -81,12 +83,12 @@ export default function SharingScreen({
 
   const submitCreate = () => {
     if (!newName.trim()) {
-      Alert.alert('Nama belum diisi', 'Isi dulu nama jadwal bersamanya.');
+      Alert.alert(t('sharing.nameRequiredTitle'), t('sharing.nameRequiredMessage'));
       return;
     }
     const id = createSharedSchedule(newName.trim());
     if (!id) {
-      Alert.alert('Nama belum diisi', 'Isi dulu nama jadwal bersamanya.');
+      Alert.alert(t('sharing.nameRequiredTitle'), t('sharing.nameRequiredMessage'));
       return;
     }
     setNewName('');
@@ -118,48 +120,48 @@ export default function SharingScreen({
             <>
               <Card style={styles.card}>
                 <View style={styles.head}>
-                  <Users size={20} color={theme.accent} />
-                  <Text style={[styles.title, { color: theme.text }]}>Berbagi lewat tautan</Text>
+                  <IconChip icon={Users} tone="accent" size={44} />
+                  <Text style={[styles.title, { color: theme.text }]}>{t('sharing.linkTitle')}</Text>
                 </View>
                 <Text style={[styles.body, { color: theme.muted }]}>
-                  Buat jadwal bersama, lalu bagikan tautannya ke siapa pun.
-                  Penerima mendapat salinan jadwalmu dan bisa melihat
-                  tabelnya — tanpa perlu akun yang sama.
+                  {t('sharing.linkBody1')}
                 </Text>
                 <Text style={[styles.body, { color: theme.muted }]}>
-                  Tautan berisi salinan jadwal saat dibuat. Perubahan
-                  setelah tautan dibuat tidak otomatis terkirim — bagikan
-                  lagi tautan baru bila jadwal berubah.
+                  {t('sharing.linkBody2')}
                 </Text>
               </Card>
 
               <TouchableOpacity
-                style={[styles.optionCard, { backgroundColor: theme.card, borderColor: theme.glassBorder }]}
+                style={[styles.optionCard, { backgroundColor: theme.card, borderColor: theme.glassBorder, shadowColor: theme.shadow }]}
                 onPress={() => setView('mine')}
                 activeOpacity={0.85}>
-                <Link2 size={22} color={theme.accent} />
+                <IconChip icon={Link2} tone="purple" size={48} />
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.optionTitle, { color: theme.text }]}>Buat jadwal bersama</Text>
+                  <Text style={[styles.optionTitle, { color: theme.text }]}>{t('sharing.createTitle')}</Text>
                   <Text style={[styles.optionSub, { color: theme.muted }]}>
                     {sharedSchedules.length === 0
-                      ? 'Buat jadwal baru untuk dibagikan'
-                      : `${sharedSchedules.length} jadwal siap dibagikan`}
+                      ? t('sharing.createEmptySub')
+                      : sharedSchedules.length === 1
+                        ? t('sharing.createCountSubOne')
+                        : t('sharing.createCountSub', { count: sharedSchedules.length })}
                   </Text>
                 </View>
                 <ChevronRight size={20} color={theme.muted} />
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.optionCard, { backgroundColor: theme.card, borderColor: theme.glassBorder }]}
+                style={[styles.optionCard, { backgroundColor: theme.card, borderColor: theme.glassBorder, shadowColor: theme.shadow }]}
                 onPress={() => setView('imported')}
                 activeOpacity={0.85}>
-                <Users size={22} color={theme.accent} />
+                <IconChip icon={Users} tone="green" size={48} />
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.optionTitle, { color: theme.text }]}>Lihat jadwal yang dibagikan</Text>
+                  <Text style={[styles.optionTitle, { color: theme.text }]}>{t('sharing.viewSharedTitle')}</Text>
                   <Text style={[styles.optionSub, { color: theme.muted }]}>
                     {importedSchedules.length === 0
-                      ? 'Belum ada jadwal yang dibagikan kepadamu'
-                      : `${importedSchedules.length} jadwal dibagikan kepadamu`}
+                      ? t('sharing.viewSharedEmptySub')
+                      : importedSchedules.length === 1
+                        ? t('sharing.viewSharedCountSubOne')
+                        : t('sharing.viewSharedCountSub', { count: importedSchedules.length })}
                   </Text>
                 </View>
                 <ChevronRight size={20} color={theme.muted} />
@@ -171,8 +173,8 @@ export default function SharingScreen({
             <>
               <View style={{ marginTop: 8 }}>
                 <PrimaryButton
-                  label="Buat jadwal baru"
-                  icon={<Plus size={18} color="#fff" />}
+                  label={t('sharing.createNewButton')}
+                  icon={<Plus size={18} color={theme.onAccent} />}
                   onPress={() => {
                     setNewName('');
                     setCreateOpen(true);
@@ -182,8 +184,8 @@ export default function SharingScreen({
               {sharedSchedules.length === 0 ? (
                 <EmptyState
                   icon={<Link2 size={40} color={theme.muted} />}
-                  title="Belum ada jadwal bersama"
-                  subtitle="Buat jadwal baru, isi agenda dan tugasnya, lalu bagikan tautannya."
+                  title={t('sharing.mineEmptyTitle')}
+                  subtitle={t('sharing.mineEmptySubtitle')}
                 />
               ) : (
                 sharedSchedules.map((s) => (
@@ -195,25 +197,28 @@ export default function SharingScreen({
                     }}
                     activeOpacity={0.85}>
                     <Card style={styles.frame}>
+                      <IconChip icon={Link2} tone="purple" size={44} />
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.frameTitle, { color: theme.text }]}>{s.name}</Text>
                         <Text style={[styles.frameSub, { color: theme.muted }]}>
-                          dibuat oleh {s.ownerName}
+                          {t('sharing.createdBy', { name: s.ownerName })}
                         </Text>
                         <Text style={[styles.frameMeta, { color: theme.muted }]}>
-                          {s.agenda.length} agenda · {s.tasks.length} tugas
-                          {s.updatedAt ? ` · diubah ${formatDateShort(s.updatedAt)}` : ''}
+                          {t('sharing.counts', { agenda: s.agenda.length, tasks: s.tasks.length })}
+                          {s.updatedAt
+                            ? t('sharing.updatedSuffix', { date: formatDateShort(s.updatedAt, language) })
+                            : ''}
                         </Text>
                       </View>
                       <TouchableOpacity
                         onPress={() =>
                           Alert.alert(
-                            'Hapus jadwal bersama ini?',
-                            `"${s.name}" beserta semua agenda dan tugasnya akan dihapus.`,
+                            t('sharing.deleteMineTitle'),
+                            t('sharing.deleteMineMessage', { name: s.name }),
                             [
-                              { text: 'Batal', style: 'cancel' },
+                              { text: t('common.cancel'), style: 'cancel' },
                               {
-                                text: 'Ya, hapus',
+                                text: t('sharing.deleteConfirm'),
                                 style: 'destructive',
                                 onPress: () => deleteSharedSchedule(s.id),
                               },
@@ -221,7 +226,7 @@ export default function SharingScreen({
                           )
                         }
                         hitSlop={8}
-                        accessibilityLabel={`Hapus jadwal ${s.name}`}>
+                        accessibilityLabel={t('sharing.deleteLabel', { name: s.name })}>
                         <Trash2 size={18} color={theme.danger} />
                       </TouchableOpacity>
                     </Card>
@@ -236,8 +241,8 @@ export default function SharingScreen({
               {importedSchedules.length === 0 ? (
                 <EmptyState
                   icon={<Users size={40} color={theme.muted} />}
-                  title="Belum ada jadwal yang dibagikan"
-                  subtitle="Minta pemilik jadwal membagikan tautannya, lalu buka tautan itu di HP ini — jadwalnya akan muncul di sini."
+                  title={t('sharing.importedEmptyTitle')}
+                  subtitle={t('sharing.importedEmptySubtitle')}
                 />
               ) : (
                 importedSchedules.map((s) => (
@@ -249,25 +254,28 @@ export default function SharingScreen({
                     }}
                     activeOpacity={0.85}>
                     <Card style={styles.frame}>
+                      <IconChip icon={Users} tone="green" size={44} />
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.frameTitle, { color: theme.text }]}>{s.name}</Text>
                         <Text style={[styles.frameSub, { color: theme.muted }]}>
-                          dibagikan oleh {s.sharedBy}
+                          {t('sharing.sharedBy', { name: s.sharedBy })}
                         </Text>
                         <Text style={[styles.frameMeta, { color: theme.muted }]}>
-                          {s.agenda.length} agenda · {s.tasks.length} tugas
-                          {s.importedAt ? ` · diimpor ${formatDateShort(s.importedAt)}` : ''}
+                          {t('sharing.counts', { agenda: s.agenda.length, tasks: s.tasks.length })}
+                          {s.importedAt
+                            ? t('sharing.importedSuffix', { date: formatDateShort(s.importedAt, language) })
+                            : ''}
                         </Text>
                       </View>
                       <TouchableOpacity
                         onPress={() =>
                           Alert.alert(
-                            'Hapus jadwal ini dari daftar?',
-                            `"${s.name}" akan dihapus dari daftar jadwal yang dibagikan. Kamu bisa mengimpornya lagi dari tautan yang sama.`,
+                            t('sharing.deleteImportedTitle'),
+                            t('sharing.deleteImportedMessage', { name: s.name }),
                             [
-                              { text: 'Batal', style: 'cancel' },
+                              { text: t('common.cancel'), style: 'cancel' },
                               {
-                                text: 'Ya, hapus',
+                                text: t('sharing.deleteConfirm'),
                                 style: 'destructive',
                                 onPress: () => deleteImportedSchedule(s.id),
                               },
@@ -275,7 +283,7 @@ export default function SharingScreen({
                           )
                         }
                         hitSlop={8}
-                        accessibilityLabel={`Hapus jadwal ${s.name}`}>
+                        accessibilityLabel={t('sharing.deleteLabel', { name: s.name })}>
                         <Trash2 size={18} color={theme.danger} />
                       </TouchableOpacity>
                     </Card>
@@ -287,8 +295,8 @@ export default function SharingScreen({
           {view === 'importedTable' && !viewingImported ? (
             <EmptyState
               icon={<Users size={40} color={theme.muted} />}
-              title="Jadwal tidak ditemukan"
-              subtitle="Jadwal ini mungkin sudah dihapus dari daftar."
+              title={t('sharing.notFoundTitle')}
+              subtitle={t('sharing.notFoundSubtitle')}
             />
           ) : null}
           <View style={{ height: 24 }} />
@@ -297,21 +305,20 @@ export default function SharingScreen({
 
       {/* Pop-up buat jadwal baru — nama wajib diisi */}
       <CenteredModal visible={createOpen} onClose={() => setCreateOpen(false)}>
-        <Text style={[styles.modalTitle, { color: theme.text }]}>Buat jadwal bersama</Text>
+        <Text style={[styles.modalTitle, { color: theme.text }]}>{t('sharing.createTitle')}</Text>
         <Text style={[styles.modalSub, { color: theme.muted }]}>
-          Beri nama jadwalnya dulu. Agenda dan tugas diisi setelah ini, di
-          halaman editor.
+          {t('sharing.createModalSub')}
         </Text>
         <TextInput
           style={[styles.input, inputStyle]}
-          placeholder="Nama jadwal, contoh: Jadwal UAS Kelompok 3"
+          placeholder={t('sharing.namePlaceholder')}
           placeholderTextColor={theme.muted}
           value={newName}
           onChangeText={setNewName}
           onSubmitEditing={submitCreate}
           returnKeyType="done"
         />
-        <PrimaryButton label="Buat jadwal" onPress={submitCreate} />
+        <PrimaryButton label={t('sharing.createButton')} onPress={submitCreate} />
       </CenteredModal>
     </View>
   );
@@ -321,33 +328,37 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   scroll: { flex: 1, paddingHorizontal: 16 },
   card: { marginTop: 8 },
-  head: { alignItems: 'center', flexDirection: 'row', gap: 8, marginBottom: 8 },
-  title: { fontSize: 15, fontFamily: FONT.bold },
+  head: { alignItems: 'center', flexDirection: 'row', gap: 12, marginBottom: 10 },
+  title: { fontSize: 16, fontFamily: FONT.extraBold },
   body: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 19, marginTop: 4 },
   optionCard: {
     alignItems: 'center',
-    borderRadius: 16,
+    borderRadius: 26,
     borderWidth: 1,
+    elevation: 2,
     flexDirection: 'row',
     gap: 12,
     marginTop: 12,
     padding: 16,
+    shadowOffset: { height: 4, width: 0 },
+    shadowOpacity: 0.07,
+    shadowRadius: 16,
   },
-  optionTitle: { fontSize: 15, fontFamily: FONT.bold },
+  optionTitle: { fontSize: 15, fontFamily: FONT.extraBold },
   optionSub: { fontFamily: FONT.regular, fontSize: 12, marginTop: 2 },
   frame: {
     alignItems: 'flex-start',
     flexDirection: 'row',
-    gap: 10,
+    gap: 12,
     marginTop: 12,
   },
-  frameTitle: { fontSize: 15, fontFamily: FONT.bold },
+  frameTitle: { fontSize: 15, fontFamily: FONT.extraBold },
   frameSub: { fontFamily: FONT.regular, fontSize: 13, marginTop: 2 },
   frameMeta: { fontFamily: FONT.regular, fontSize: 11, marginTop: 4 },
   modalTitle: { fontSize: 17, fontFamily: FONT.bold, marginBottom: 8 },
   modalSub: { fontFamily: FONT.regular, fontSize: 13, marginBottom: 12 },
   input: {
-    borderRadius: 10,
+    borderRadius: 16,
     borderWidth: 1,
     marginBottom: 10,
     paddingHorizontal: 12,
