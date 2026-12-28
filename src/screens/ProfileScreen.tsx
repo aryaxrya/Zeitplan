@@ -81,6 +81,21 @@ const MENU_GROUPS: MenuItem[][] = [
 const WEEK_BAR_TONES: PastelTone[] = ['purple', 'blue', 'green', 'yellow', 'pink', 'purple'];
 
 /**
+ * Warna batang mode gelap (v2.1.9): pastel bento mode gelap adalah
+ * latar kartu redup (kontras ±1,1:1 terhadap kartu) sehingga batang
+ * nyaris tidak terlihat. Di mode gelap batang memakai warna jenuh
+ * terang per nada (kontras ≥5,3:1 terhadap kartu gelap); mode terang
+ * tetap pastel seperti sebelumnya.
+ */
+const WEEK_BAR_DARK_COLORS: Record<Exclude<PastelTone, 'accent'>, string> = {
+  purple: '#A78BFA',
+  blue: '#60A5FA',
+  green: '#34D399',
+  yellow: '#FBBF24',
+  pink: '#F472B6',
+};
+
+/**
  * Grafik statistik mingguan (v2.1.8): batang tugas selesai per hari
  * untuk 7 hari terakhir (hari ini paling kanan, berwarna aksen;
  * hari lain pastel). Datanya NYATA dari `tasks[].completedAt`, dengan
@@ -90,7 +105,7 @@ const WEEK_BAR_TONES: PastelTone[] = ['purple', 'blue', 'green', 'yellow', 'pink
  */
 function WeeklyStatsCard() {
   const { state } = useZeitplan();
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const { language, t } = useLanguage();
   const today = todayKey();
   const days = Array.from({ length: 7 }, (_, i) => {
@@ -126,8 +141,17 @@ function WeeklyStatsCard() {
         {days.map((day, idx) => {
           const tone = WEEK_BAR_TONES[idx % WEEK_BAR_TONES.length];
           const pastel = tone === 'accent' ? null : theme.pastel[tone];
-          const barColor = day.isToday ? theme.accentSolid : pastel?.bg;
-          const valueColor = day.isToday ? theme.accent : pastel?.text;
+          const darkBar = tone === 'accent' ? theme.accentSolid : WEEK_BAR_DARK_COLORS[tone];
+          const barColor = day.isToday
+            ? theme.accentSolid
+            : isDark
+              ? darkBar
+              : pastel?.bg;
+          const valueColor = day.isToday
+            ? theme.accent
+            : isDark
+              ? darkBar
+              : pastel?.text;
           const height =
             day.count === 0 ? 6 : Math.max(14, Math.round((day.count / max) * BAR_MAX_HEIGHT));
           return (
@@ -141,7 +165,10 @@ function WeeklyStatsCard() {
                   styles.weeklyBar,
                   {
                     height,
-                    backgroundColor: day.count === 0 ? theme.track : barColor,
+                    backgroundColor:
+                      day.count === 0 ? (isDark ? theme.border : theme.track) : barColor,
+                    borderWidth: isDark ? 1 : 0,
+                    borderColor: theme.glassBorder,
                   },
                 ]}
               />
