@@ -22,6 +22,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react-native';
@@ -881,36 +882,6 @@ export default function NotesScreen({
               ) : null}
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicRow}>
-              {topics.map((topicName) => {
-                const tone = toneForId(topicName);
-                const active = topicFilter === topicName;
-                return (
-                  <TouchableOpacity
-                    key={topicName}
-                    style={[
-                      styles.topicButton,
-                      {
-                        backgroundColor: active
-                          ? theme.accentSolid
-                          : theme.pastel[tone].bg,
-                      },
-                    ]}
-                    onPress={() => setTopicFilter(topicName)}
-                    activeOpacity={0.85}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}>
-                    <Text
-                      style={[
-                        styles.topicText,
-                        { color: active ? theme.onAccent : theme.pastel[tone].text },
-                      ]}>
-                      {topicName === 'Semua' ? t('notes.all') : topicLabel(topicName)}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
 
             <View style={{ marginTop: 12 }}>
               <PrimaryButton
@@ -1043,6 +1014,28 @@ export default function NotesScreen({
               goToTrash,
               trashNotes.length > 0 ? String(trashNotes.length) : undefined,
             )}
+            {/* Filter topik (v2.1.9): baris chip topik di atas bar
+                pencarian dihapus atas permintaan arya; filternya
+                pindah ke sidebar ini. */}
+            <Text style={[styles.drawerSectionTitle, { color: theme.muted }]}>
+              {t('notes.topicsTitle')}
+            </Text>
+            <ScrollView showsVerticalScrollIndicator={false} style={styles.drawerTopics}>
+              {topics.map((topicName) => (
+                <React.Fragment key={topicName}>
+                  {drawerItem(
+                  topicName === 'Semua' ? t('notes.all') : topicLabel(topicName),
+                  Tag,
+                  toneForId(topicName),
+                  view === 'list' && topicFilter === topicName,
+                  () => {
+                    setTopicFilter(topicName);
+                    goToList();
+                  },
+                  )}
+                </React.Fragment>
+              ))}
+            </ScrollView>
             <Text style={[styles.drawerHint, { color: theme.muted }]}>
               {t('notes.drawerHint')}
             </Text>
@@ -1254,21 +1247,6 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   trashActionText: { fontSize: 12, fontFamily: FONT.bold },
-  topicRow: { marginBottom: 4 },
-  topicButton: {
-    alignItems: 'center',
-    borderRadius: 999,
-    justifyContent: 'center',
-    marginRight: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  topicText: {
-    fontFamily: FONT.bold,
-    fontSize: 13,
-    lineHeight: 17,
-    textAlign: 'center',
-  },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 16 },
   noteCard: {
     borderRadius: 26,
@@ -1401,6 +1379,15 @@ const styles = StyleSheet.create({
   },
   drawerBadgeText: { fontSize: 12, fontFamily: FONT.extraBold, textAlign: 'center' },
   drawerHint: { fontFamily: FONT.regular, fontSize: 12, marginTop: 16 },
+  drawerSectionTitle: {
+    fontFamily: FONT.extraBold,
+    fontSize: 12,
+    letterSpacing: 0.6,
+    marginBottom: 8,
+    marginTop: 14,
+    textTransform: 'uppercase',
+  },
+  drawerTopics: { flexShrink: 1 },
   /** Pop-up pemulihan pola (Ambil kata sandi / Pilih pertanyaan). */
   modalTitle: {
     fontSize: 19,
