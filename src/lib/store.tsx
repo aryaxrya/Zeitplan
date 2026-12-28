@@ -10,12 +10,25 @@ import React, {
 import { Appearance } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { addDaysKey, formatDateLong, todayKey } from './dates';
-import { resolveTheme } from './theme';
-import type { ThemeColors, ThemeMode } from './theme';
+import {
+  DEFAULT_THEME_COLOR,
+  normalizeHex,
+  parseThemeColorChoice,
+  resolveTheme,
+} from './theme';
+import type { ThemeColorChoice, ThemeColors, ThemeMode } from './theme';
+import { createTranslator, parseLanguage, translate } from './i18n';
+import type { Language, Translator } from './i18n';
+import {
+  CUSTOM_CATEGORY_NAME_MAX,
+  isBuiltinCategory,
+  sanitizeCustomCategories,
+} from '../types';
 import type {
   AccountInfo,
   AgendaItem,
   Category,
+  CustomCategory,
   ImportedSchedule,
   NoteBlock,
   NoteItem,
@@ -25,9 +38,14 @@ import type {
   ZeitplanState,
 } from '../types';
 import type { DecodedSharedSchedule } from './shareCodec';
+import { cancelAllNotifications } from './notifications';
 
 const STORAGE_KEY = '@zeitplan/v1';
 const THEME_KEY = '@zeitplan/theme-mode';
+/** Pilihan warna tema (preset/kustom) — global, bukan per-akun (v2.1.8). */
+const THEME_COLOR_KEY = '@zeitplan/theme-color';
+/** Pilihan bahasa aplikasi ('id' | 'en') — global, default Indonesia (v2.1.8). */
+const LANGUAGE_KEY = '@zeitplan/language';
 const ACCOUNT_KEY = '@zeitplan/account';
 /** Penanda migrasi tema satu kali (lihat pemakaian di bawah). */
 const THEME_LIGHT_DEFAULT_KEY = '@zeitplan/theme-migrated-light-default';
@@ -146,6 +164,14 @@ interface StoreApi {
   isDark: boolean;
   themeMode: ThemeMode;
   setThemeMode: (mode: ThemeMode) => void;
+  /** Pilihan warna tema aktif (preset atau kustom). */
+  themeColor: ThemeColorChoice;
+  setThemeColor: (choice: ThemeColorChoice) => void;
+  /** Bahasa aplikasi aktif ('id' default, atau 'en'). */
+  language: Language;
+  setLanguage: (language: Language) => void;
+  /** Penerjemah terikat bahasa aktif: t('common.save'), t('home.greeting', { name }). */
+  t: Translator;
   /** Akun yang sedang masuk; null bila belum login / belum onboarding. */
   account: AccountInfo | null;
   /** true bila info akun sudah dibaca dari penyimpanan lokal. */
@@ -185,6 +211,17 @@ interface StoreApi {
   setNotifPrompted: (granted: boolean) => void;
   setUpdateNotifications: (value: boolean) => void;
   setSharedScheduleEnabled: (value: boolean) => void;
+  /**
+   * Buat kategori kustom (v2.1.8). Mengembalikan kategori barunya,
+   * atau null bila nama kosong / terlalu panjang / sudah ada
+   * (termasuk menabrak nama kategori bawaan).
+   */
+  addCustomCategory: (name: string, color: string) => CustomCategory | null;
+  /**
+   * Hapus kategori kustom. Agenda/tugas yang memakainya TIDAK ikut
+   * terhapus — namanya tetap tampil dengan warna netral.
+   */
+  deleteCustomCategory: (id: string) => void;
   toggleTask: (id: string) => void;
   addTask: (task: Omit<TaskItem, 'id' | 'createdAt' | 'done'>) => void;
   updateTask: (id: string, patch: Partial<TaskItem>) => void;
@@ -253,6 +290,7 @@ const EMPTY_STATE: ZeitplanState = {
   lockSecurityAnswerHash: null,
   sharedSchedules: [],
   importedSchedules: [],
+  customCategories: [],
 };
 
 /**
@@ -260,10 +298,38 @@ const EMPTY_STATE: ZeitplanState = {
  * belum punya array tersebut — dipakai di semua jalur muat state.
  */
 function withSharingDefaults(s: ZeitplanState): ZeitplanState {
+  const normalizeTasks = (tasks: TaskItem[] | undefined): TaskItem[] =>
+    (Array.isArray(tasks) ? tasks : []).map((task) => ({
+      ...task,
+      checklist: Array.isArray(task.checklist)
+        ? task.checklist.filter(
+            (item) => !!item && typeof item.label === 'string',
+          )
+        : [],
+    }));
   return {
     ...s,
-    sharedSchedules: s.sharedSchedules ?? [],
-    importedSchedules: s.importedSchedules ?? [],
+    agenda: Array.isArray(s.agenda) ? s.agenda : [],
+    tasks: normalizeTasks(s.tasks),
+    notes: Array.isArray(s.notes) ? s.notes : [],
+    completedDates: Array.isArray(s.completedDates) ? s.completedDates : [],
+    sharedSchedules: (Array.isArray(s.sharedSchedules) ? s.sharedSchedules : []).map(
+      (schedule) => ({
+        ...schedule,
+        agenda: Array.isArray(schedule.agenda) ? schedule.agenda : [],
+        tasks: normalizeTasks(schedule.tasks),
+      }),
+    ),
+    importedSchedules: (Array.isArray(s.importedSchedules) ? s.importedSchedules : []).map(
+      (schedule) => ({
+        ...schedule,
+        agenda: Array.isArray(schedule.agenda) ? schedule.agenda : [],
+        tasks: normalizeTasks(schedule.tasks),
+      }),
+    ),
+    // Kategori kustom (v2.1.8): data lama belum punya field ini;
+    // item cacat dari file cadangan dibersihkan di sini juga.
+    customCategories: sanitizeCustomCategories(s.customCategories ?? []),
   };
 }
 
@@ -293,6 +359,9 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [themeMode, setThemeModeState] = useState<ThemeMode>('light');
+  const [themeColor, setThemeColorState] =
+    useState<ThemeColorChoice>(DEFAULT_THEME_COLOR);
+  const [language, setLanguageState] = useState<Language>('id');
   const [systemScheme, setSystemScheme] = useState<'light' | 'dark' | null>(
     Appearance.getColorScheme(),
   );
@@ -345,7 +414,7 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
         // lama masih punya data DAN belum dimigrasikan ke akun lain —
         // salin data lama ke kunci akun ini. Kunci lama dipertahankan
         // sebagai cadangan; marker mencegah penyalinan kedua.
-        if (!nextState && targetKey !== STORAGE_KEY) {
+        if (!nextState && !targetRaw && targetKey !== STORAGE_KEY) {
           const legacyRaw = await AsyncStorage.getItem(STORAGE_KEY);
           const migratedTo = await AsyncStorage.getItem(MIGRATED_KEY);
           if (legacyRaw && (!migratedTo || migratedTo === targetKey)) {
@@ -387,6 +456,16 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
         // pilihan itu tetap berlaku dan tidak ditimpa lagi.
         // (Migrasi lama '@zeitplan/theme-migrated-dark-default' yang
         // memaksa gelap sudah tidak dipakai lagi.)
+        // Warna tema & bahasa (v2.1.8): kunci baru; pengguna lama
+        // tanpa kunci ini otomatis mendapat preset biru + Bahasa
+        // Indonesia (default state), tidak ada migrasi yang perlu
+        // ditulis — kunci baru terisi saat pengguna mengganti pilihan.
+        const [rawColor, rawLanguage] = await Promise.all([
+          AsyncStorage.getItem(THEME_COLOR_KEY),
+          AsyncStorage.getItem(LANGUAGE_KEY),
+        ]);
+        setThemeColorState(parseThemeColorChoice(rawColor));
+        setLanguageState(parseLanguage(rawLanguage));
         const migrated = await AsyncStorage.getItem(THEME_LIGHT_DEFAULT_KEY);
         if (!migrated) {
           setThemeModeState('light');
@@ -459,9 +538,23 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.setItem(THEME_KEY, mode).catch(() => undefined);
   }, []);
 
+  const setThemeColor = useCallback((choice: ThemeColorChoice) => {
+    setThemeColorState(choice);
+    AsyncStorage.setItem(THEME_COLOR_KEY, JSON.stringify(choice)).catch(
+      () => undefined,
+    );
+  }, []);
+
+  const setLanguage = useCallback((next: Language) => {
+    setLanguageState(next);
+    AsyncStorage.setItem(LANGUAGE_KEY, next).catch(() => undefined);
+  }, []);
+
+  const t = useMemo(() => createTranslator(language), [language]);
+
   const { colors: theme, isDark } = useMemo(
-    () => resolveTheme(themeMode, systemScheme),
-    [themeMode, systemScheme],
+    () => resolveTheme(themeMode, systemScheme, themeColor),
+    [themeMode, systemScheme, themeColor],
   );
 
   /**
@@ -500,7 +593,7 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
             nextState = null;
           }
         }
-        if (!nextState) {
+        if (!nextState && !targetRaw) {
           const legacyRaw = await AsyncStorage.getItem(STORAGE_KEY);
           const migratedTo = await AsyncStorage.getItem(MIGRATED_KEY);
           if (legacyRaw && (!migratedTo || migratedTo === targetKey)) {
@@ -572,6 +665,9 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
         ).catch(() => undefined);
       }
       await AsyncStorage.removeItem(ACCOUNT_KEY).catch(() => undefined);
+      // Pengingat akun yang ditutup tidak boleh tetap muncul setelah
+      // logout; login berikutnya menjadwalkan ulang dari data akun itu.
+      await cancelAllNotifications();
       dataKeyRef.current = STORAGE_KEY;
       setAccount(null);
       setState(EMPTY_STATE);
@@ -592,14 +688,14 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
           const nextKey = todayKey();
           const d = new Date(next);
           const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-          return { ok: false, nextAllowed: formatDateLong(key || nextKey) };
+          return { ok: false, nextAllowed: formatDateLong(key || nextKey, language) };
         }
       }
       persistAccount({ ...account, name: clean, usernameChangedAt: new Date().toISOString() });
       setState((s) => ({ ...s, userName: clean }));
       return { ok: true };
     },
-    [account, persistAccount],
+    [account, persistAccount, language],
   );
 
   const setProfilePhoto = useCallback(
@@ -656,6 +752,47 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
     },
     [account, persistAccount],
   );
+
+  /**
+   * Buat kategori kustom (v2.1.8). Nama dibersihkan (trim, maks. 30
+   * karakter) dan tidak boleh ganda — termasuk menabrak nama kategori
+   * bawaan — supaya rujukan kategori lewat nama selalu unik.
+   */
+  const addCustomCategory = useCallback(
+    (name: string, color: string): CustomCategory | null => {
+      const clean = name.trim().slice(0, CUSTOM_CATEGORY_NAME_MAX);
+      if (!clean || isBuiltinCategory(clean)) return null;
+      const existing = stateRef.current.customCategories ?? [];
+      if (existing.some((c) => c.name.toLowerCase() === clean.toLowerCase())) {
+        return null;
+      }
+      const created: CustomCategory = {
+        id: uid(),
+        name: clean,
+        color: normalizeHex(color) ?? '#64748B',
+      };
+      // Perbarui ref sinkron supaya penambahan kedua yang sangat cepat
+      // tetap melihat kategori ini sebagai duplikat.
+      stateRef.current = {
+        ...stateRef.current,
+        customCategories: [...existing, created],
+      };
+      setState((s) => {
+        const current = s.customCategories ?? [];
+        if (current.some((c) => c.name.toLowerCase() === clean.toLowerCase())) return s;
+        return { ...s, customCategories: [...current, created] };
+      });
+      return created;
+    },
+    [],
+  );
+
+  const deleteCustomCategory = useCallback((id: string) => {
+    setState((s) => ({
+      ...s,
+      customCategories: (s.customCategories ?? []).filter((c) => c.id !== id),
+    }));
+  }, []);
 
   const toggleTask = useCallback((id: string) => {
     setState((s) => {
@@ -1257,6 +1394,11 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
     isDark,
     themeMode,
     setThemeMode,
+    themeColor,
+    setThemeColor,
+    language,
+    setLanguage,
+    t,
     account,
     authReady,
     loginGuest,
@@ -1270,6 +1412,8 @@ export function ZeitplanProvider({ children }: { children: React.ReactNode }) {
     setNotifPrompted,
     setUpdateNotifications,
     setSharedScheduleEnabled,
+    addCustomCategory,
+    deleteCustomCategory,
     toggleTask,
     addTask,
     updateTask,
@@ -1320,9 +1464,22 @@ export function useTheme(): {
   isDark: boolean;
   themeMode: ThemeMode;
   setThemeMode: (mode: ThemeMode) => void;
+  themeColor: ThemeColorChoice;
+  setThemeColor: (choice: ThemeColorChoice) => void;
 } {
-  const { theme, isDark, themeMode, setThemeMode } = useZeitplan();
-  return { theme, isDark, themeMode, setThemeMode };
+  const { theme, isDark, themeMode, setThemeMode, themeColor, setThemeColor } =
+    useZeitplan();
+  return { theme, isDark, themeMode, setThemeMode, themeColor, setThemeColor };
+}
+
+/** Pintasan bahasa aktif + penerjemah `t` dari komponen mana pun. */
+export function useLanguage(): {
+  language: Language;
+  setLanguage: (language: Language) => void;
+  t: Translator;
+} {
+  const { language, setLanguage, t } = useZeitplan();
+  return { language, setLanguage, t };
 }
 
 export const CATEGORIES: Category[] = [
@@ -1339,3 +1496,10 @@ export const CATEGORIES: Category[] = [
 export const PRIORITIES: Priority[] = ['tinggi', 'sedang', 'rendah'];
 
 export const USERNAME_CHANGE_DAYS_LABEL = `${USERNAME_CHANGE_DAYS} hari`;
+
+/** Label batas ganti username dalam bahasa aktif, mis. "7 hari" / "7 days". */
+export function usernameChangeDaysLabel(language: Language = 'id'): string {
+  return translate(language, 'store.usernameChangeDays', {
+    days: USERNAME_CHANGE_DAYS,
+  });
+}
