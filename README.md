@@ -8,7 +8,7 @@ sampai urusan keluarga.
 - 💰 Gratis, tanpa iklan, tanpa langganan
 - 📱 Android (unduhan APK langsung, **bukan** Play Store / App Store)
 - 📥 Unduh APK lewat landing page: https://www.zeitplan.my.id
-- 🌐 Landing page: https://www.zeitplan.my.id
+- 🌐 Landing page: https://www.zeitplan.my.id (kode sumber: https://github.com/aryaxrya/zeitplan-landing-page)
 - 👨‍💻 Pengembang: **ARYAXRYA**
 
 ## Status: v3.0.0 (Android)
@@ -161,6 +161,10 @@ assets/                  Ikon, logo, dan splash aplikasi
 plugins/
   with-zeitplan-widget/  Plugin widget Android
 ```
+
+Kode sumber landing page (zeitplan.my.id) ada di repo terpisah:
+https://github.com/aryaxrya/zeitplan-landing-page
+
 
 ## Lisensi
 
