@@ -1,4 +1,6 @@
 import { parseKey, todayKey } from './dates';
+import { translate } from './i18n';
+import type { Language } from './i18n';
 import type { TaskItem } from '../types';
 
 export interface Reminder {
@@ -18,7 +20,7 @@ export interface Reminder {
  * Aturan jujur: ini daftar pengingat di dalam aplikasi. Notifikasi
  * sistem HP (expo-notifications) menyusul di v1.1.
  */
-export function remindersForTask(task: TaskItem): Reminder[] {
+export function remindersForTask(task: TaskItem, language: Language = 'id'): Reminder[] {
   if (task.done) return [];
   const out: Reminder[] = [];
   const [y, m, d] = task.deadline.split('-').map(Number);
@@ -30,20 +32,20 @@ export function remindersForTask(task: TaskItem): Reminder[] {
   out.push({
     taskId: task.id,
     taskTitle: task.title,
-    label: 'H-1 pukul 19:00',
+    label: translate(language, 'reminders.dayBeforeLabel'),
     whenKey: hMinus1Key,
-    whenLabel: `Besok deadline — diingatkan H-1 pukul 19:00`,
+    whenLabel: translate(language, 'reminders.dayBeforeWhen'),
   });
 
   // 1 jam sebelum deadline
   const oneHourBefore = new Date(y, m - 1, d, hh - 1, mm);
-  const obKey = `${task.deadline} ${String(oneHourBefore.getHours()).padStart(2, '0')}:${String(oneHourBefore.getMinutes()).padStart(2, '0')}`;
+  const obKey = `${oneHourBefore.getFullYear()}-${String(oneHourBefore.getMonth() + 1).padStart(2, '0')}-${String(oneHourBefore.getDate()).padStart(2, '0')} ${String(oneHourBefore.getHours()).padStart(2, '0')}:${String(oneHourBefore.getMinutes()).padStart(2, '0')}`;
   out.push({
     taskId: task.id,
     taskTitle: task.title,
-    label: '1 jam sebelum',
+    label: translate(language, 'reminders.oneHourBeforeLabel'),
     whenKey: obKey,
-    whenLabel: `1 jam sebelum deadline (${task.time})`,
+    whenLabel: translate(language, 'reminders.oneHourBeforeWhen', { time: task.time }),
   });
   return out;
 }
@@ -52,15 +54,15 @@ export function remindersForTask(task: TaskItem): Reminder[] {
  *  Pengingat yang waktunya sudah lewat (mis. tugas deadline hari ini:
  *  H-1 kemarin 19:00) TIDAK ditampilkan lagi (bug 2026-12-08: sebelumnya
  *  semua pengingat tampil walau sudah lewat, jadi daftarnya menyesatkan). */
-export function allReminders(tasks: TaskItem[]): Reminder[] {
+export function allReminders(tasks: TaskItem[], language: Language = 'id'): Reminder[] {
   const today = todayKey();
   const now = new Date();
   const nowKey = `${today} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   return tasks
     .filter((t) => !t.done && t.deadline >= today)
-    .flatMap(remindersForTask)
+    .flatMap((task) => remindersForTask(task, language))
     .filter((r) => r.whenKey >= nowKey)
-    .sort((a, b) => (a.whenKey < b.whenKey ? -1 : 1));
+    .sort((a, b) => (a.whenKey < b.whenKey ? -1 : a.whenKey > b.whenKey ? 1 : 0));
 }
 
 /** Apakah deadline tugas ini sudah lewat hari ini? */
@@ -68,13 +70,17 @@ export function isTaskDueToday(task: TaskItem): boolean {
   return task.deadline === todayKey();
 }
 
-export function deadlineLabel(task: TaskItem): string {
+export function deadlineLabel(task: TaskItem, language: Language = 'id'): string {
   const diffDays = Math.round(
     (parseKey(task.deadline).getTime() - parseKey(todayKey()).getTime()) /
       (1000 * 60 * 60 * 24),
   );
-  if (diffDays < 0) return `Terlambat ${-diffDays} hari`;
-  if (diffDays === 0) return 'Hari ini';
-  if (diffDays === 1) return 'Besok';
-  return `${diffDays} hari lagi`;
+  if (diffDays < 0) {
+    return -diffDays === 1
+      ? translate(language, 'reminders.overdueOne')
+      : translate(language, 'reminders.overdueDays', { count: -diffDays });
+  }
+  if (diffDays === 0) return translate(language, 'home.today');
+  if (diffDays === 1) return translate(language, 'home.tomorrow');
+  return translate(language, 'reminders.daysLeft', { count: diffDays });
 }
