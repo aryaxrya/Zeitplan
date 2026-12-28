@@ -28,7 +28,18 @@
  * widget") tanpa bisa ditangkap try/catch provider. Yang dipakai di
  * sini semuanya remotable dan umum dipakai widget:
  * setBackgroundResource, setTextColor, setTextViewText,
- * setViewVisibility, setOnClickPendingIntent.
+ * setViewVisibility, setOnClickPendingIntent, setImageViewResource.
+ *
+ * PELAJARAN v2.1.8 (widget "Tidak dapat memuat widget" di HP arya):
+ * layout TIDAK BOLEH mengandung elemen <View> polos. android.view.View
+ * tidak beranotasi @RemoteView, jadi inflater RemoteViews di proses
+ * launcher melempar InflateException dan widget gagal dimuat total,
+ * walau provider dan resource-nya sehat. Titik warna kategori yang
+ * semula <View> kini <ImageView> dengan android:src drawable oval,
+ * diganti provider lewat setImageViewResource. Bukti: layout widget
+ * terkompilasi di APK v2.1.7 hanya LinearLayout+TextView (bekerja),
+ * APK v2.1.8 menambah View (gagal); drawable tema/titik terbukti ada
+ * di resources.arsc v2.1.8 (bukan ter-strip).
  *
  * CATATAN UNTUK PENGGUNA: widget yang sudah dipasang SEBELUM update
  * ini harus dihapus dari layar beranda lalu dipasang lagi setelah
@@ -116,11 +127,11 @@ const WIDGET_DOT_COLORS = [
 const WIDGET_INFO_XML = `<?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="250dp"
-    android:minHeight="300dp"
-    android:minResizeWidth="250dp"
-    android:minResizeHeight="300dp"
+    android:minHeight="180dp"
+    android:minResizeWidth="180dp"
+    android:minResizeHeight="180dp"
     android:targetCellWidth="4"
-    android:targetCellHeight="4"
+    android:targetCellHeight="3"
     android:updatePeriodMillis="1800000"
     android:previewLayout="@layout/zeitplan_widget"
     android:initialLayout="@layout/zeitplan_widget"
@@ -212,20 +223,21 @@ function widgetRow(n) {
             android:id="@+id/widget_item_${n}"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:background="@drawable/widget_row_light"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingLeft="12dp"
-            android:paddingTop="10dp"
+            android:paddingTop="8dp"
             android:paddingRight="12dp"
-            android:paddingBottom="10dp">
+            android:paddingBottom="8dp">
 
-            <View
+            <ImageView
                 android:id="@+id/widget_item_${n}_dot"
                 android:layout_width="10dp"
                 android:layout_height="10dp"
-                android:background="@drawable/widget_dot_12" />
+                android:scaleType="fitXY"
+                android:src="@drawable/widget_dot_12" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -263,14 +275,19 @@ const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
      warna teks (setTextColor) mengikuti tema + bahasa aplikasi dari
      widget.json. JANGAN memakai setBackgroundColor dari provider:
      method itu bukan @RemotableViewMethod dan membuat widget gagal
-     dimuat di launcher (pelajaran v2.1.2-v2.1.4). -->
+     dimuat di launcher (pelajaran v2.1.2-v2.1.4).
+     JANGAN memakai elemen View polos di layout ini: android.view.View
+     BUKAN kelas RemoteView, inflater RemoteViews di launcher gagal
+     dan widget tampil "Tidak dapat memuat widget" (bug v2.1.8, titik
+     warna kategori). Titik warna memakai ImageView + src drawable.
+     Elemen yang aman: LinearLayout, FrameLayout, TextView, ImageView. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg_blue_light"
     android:orientation="vertical"
-    android:padding="18dp">
+    android:padding="16dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -318,9 +335,9 @@ const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
         android:id="@+id/widget_day"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:textColor="#12275E"
-        android:textSize="22sp"
+        android:textSize="20sp"
         android:textStyle="bold" />
 
     <TextView
@@ -335,7 +352,7 @@ ${widgetRow(1)}${widgetRow(2)}${widgetRow(3)}
         android:id="@+id/widget_empty"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="10dp"
         android:text="Buka Zeitplan untuk melihat jadwalmu"
         android:textColor="#3D5A99"
         android:textSize="13sp"
@@ -385,10 +402,13 @@ import java.io.File
  * null; ada fallback intent MAIN/LAUNCHER eksplisit, dan bila itu
  * pun gagal, handler ketuk dilewati saja.
  *
+ * PENTING: layout widget tidak boleh mengandung View polos (bukan
+ * kelas RemoteView; bug v2.1.8) — titik warna memakai ImageView.
+ *
  * PENTING: RemoteViews hanya boleh memanggil method beranotasi
- * RemotableViewMethod. setInt(..., "setBackgroundColor", ...) TIDAK
- * punya anotasi itu dan gagal di proses launcher (try/catch di sini
- * tidak bisa menangkapnya). Pewarnaan widget hanya memakai
+ * RemotableViewMethod. Method pewarna latar langsung TIDAK punya
+ * anotasi itu dan gagal di proses launcher (try/catch di sini tidak
+ * bisa menangkapnya). Pewarnaan widget hanya memakai
  * setBackgroundResource + setTextColor, keduanya remotable.
  *
  * CATATAN UNTUK PENGGUNA: widget yang dipasang SEBELUM update
@@ -516,9 +536,8 @@ class ZeitplanWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(rowIds[i], View.VISIBLE)
                     views.setTextViewText(titleIds[i], item.optString("title", ""))
                     views.setTextViewText(timeIds[i], item.optString("time", ""))
-                    views.setInt(
+                    views.setImageViewResource(
                         dotIds[i],
-                        "setBackgroundResource",
                         dotResource(item.optInt("dot", 12)),
                     )
                 }
