@@ -27,7 +27,22 @@
  */
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import type { AccountInfo, AgendaItem, NoteItem, TaskItem, ZeitplanState } from '../types';
+import { sanitizeCustomCategories } from '../types';
+import type {
+  AccountInfo,
+  AgendaItem,
+  AgendaReminder,
+  ImportedSchedule,
+  NoteBlock,
+  NoteItem,
+  Priority,
+  SharedSchedule,
+  Subtask,
+  TaskItem,
+  ZeitplanState,
+} from '../types';
+import { translate } from './i18n';
+import type { Language } from './i18n';
 import { errorMessage } from './saveImage';
 
 export const BACKUP_FORMAT_VERSION = 1;
@@ -54,6 +69,7 @@ function backupFileName(now: Date): string {
 export async function buildBackupFile(
   state: ZeitplanState,
   account: AccountInfo | null,
+  language: Language = 'id',
 ): Promise<{ ok: true; uri: string; fileName: string } | { ok: false; error: string }> {
   try {
     const fileName = backupFileName(new Date());
@@ -66,7 +82,7 @@ export async function buildBackupFile(
         name: account?.name ?? state.userName,
         email: account?.email ?? null,
       },
-      state,
+      state: sanitizeStateForBackup(state),
     };
     const file = new File(Paths.cache, fileName);
     // expo-file-system v18 (SDK 58): API baru memakai File.write().
@@ -75,25 +91,26 @@ export async function buildBackupFile(
     await file.write(JSON.stringify(payload));
     return { ok: true, uri: file.uri, fileName };
   } catch (err) {
-    return { ok: false, error: errorMessage(err) };
+    return { ok: false, error: errorMessage(err, language) };
   }
 }
 
 /** Bagikan file cadangan lewat lembar berbagi sistem. */
 export async function shareBackupFile(
   uri: string,
+  language: Language = 'id',
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     if (!(await Sharing.isAvailableAsync())) {
-      return { ok: false, error: 'Berbagi tidak tersedia di HP ini.' };
+      return { ok: false, error: translate(language, 'backup.sharingUnavailable') };
     }
     await Sharing.shareAsync(uri, {
-      dialogTitle: 'Bagikan file cadangan Zeitplan',
+      dialogTitle: translate(language, 'backup.shareDialog'),
       mimeType: 'application/json',
     });
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: errorMessage(err) };
+    return { ok: false, error: errorMessage(err, language) };
   }
 }
 
@@ -107,38 +124,270 @@ type BackupParseResult =
     }
   | { ok: false; error: string };
 
-/** Validasi ringan satu agenda; item cacat dibuang saat pemulihan. */
-function isValidAgenda(a: unknown): a is AgendaItem {
-  if (!a || typeof a !== 'object') return false;
-  const x = a as Partial<AgendaItem>;
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isValidDateKey(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
   return (
-    typeof x.id === 'string' &&
-    typeof x.title === 'string' &&
-    x.title.trim() !== '' &&
-    typeof x.day === 'number' &&
-    x.day >= 0 &&
-    x.day <= 6 &&
-    typeof x.start === 'string' &&
-    typeof x.end === 'string'
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
   );
 }
 
-function isValidTask(t: unknown): t is TaskItem {
-  if (!t || typeof t !== 'object') return false;
-  const x = t as Partial<TaskItem>;
-  return (
-    typeof x.id === 'string' &&
-    typeof x.title === 'string' &&
-    x.title.trim() !== '' &&
-    typeof x.deadline === 'string' &&
-    typeof x.time === 'string'
+function isValidTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  return !!match && Number(match[1]) <= 23 && Number(match[2]) <= 59;
+}
+
+function cleanCategory(value: unknown): string {
+  return typeof value === 'string' && value.trim() !== ''
+    ? value.trim().slice(0, 30)
+    : 'Pribadi';
+}
+
+const REMINDERS: AgendaReminder[] = ['off', 'at-start', '5m', '10m', '30m', '1h', '1d', '1w'];
+const PRIORITIES: Priority[] = ['tinggi', 'sedang', 'rendah'];
+
+function sanitizeAgendaList(raw: unknown, limit = 500): AgendaItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AgendaItem[] = [];
+  for (const item of raw) {
+    if (out.length >= limit) break;
+    if (!isRecord(item)) continue;
+    if (
+      typeof item.id !== 'string' ||
+      item.id === '' ||
+      typeof item.title !== 'string' ||
+      item.title.trim() === '' ||
+      typeof item.day !== 'number' ||
+      !Number.isInteger(item.day) ||
+      item.day < 0 ||
+      item.day > 6 ||
+      !isValidTime(item.start) ||
+      !isValidTime(item.end)
+    ) {
+      continue;
+    }
+    const agenda: AgendaItem = {
+      id: item.id,
+      title: item.title,
+      category: cleanCategory(item.category),
+      day: item.day,
+      start: item.start,
+      end: item.end,
+    };
+    if (typeof item.location === 'string') agenda.location = item.location;
+    if (typeof item.note === 'string') agenda.note = item.note;
+    if (REMINDERS.includes(item.reminder as AgendaReminder)) {
+      agenda.reminder = item.reminder as AgendaReminder;
+    }
+    if (isValidDateKey(item.date)) agenda.date = item.date;
+    // photoUri lama sengaja tidak disalin: foto tidak ikut backup.
+    out.push(agenda);
+  }
+  return out;
+}
+
+function sanitizeChecklist(raw: unknown): Subtask[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Subtask[] = [];
+  raw.forEach((item, index) => {
+    if (out.length >= 200 || !isRecord(item) || typeof item.label !== 'string') return;
+    out.push({
+      id: typeof item.id === 'string' && item.id !== '' ? item.id : `sub-${index}`,
+      label: item.label,
+      done: item.done === true,
+    });
+  });
+  return out;
+}
+
+function sanitizeTaskList(raw: unknown, limit = 500): TaskItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TaskItem[] = [];
+  for (const item of raw) {
+    if (out.length >= limit) break;
+    if (!isRecord(item)) continue;
+    if (
+      typeof item.id !== 'string' ||
+      item.id === '' ||
+      typeof item.title !== 'string' ||
+      item.title.trim() === '' ||
+      !isValidDateKey(item.deadline) ||
+      !isValidTime(item.time)
+    ) {
+      continue;
+    }
+    const task: TaskItem = {
+      id: item.id,
+      title: item.title,
+      project: typeof item.project === 'string' ? item.project : 'Umum',
+      category: cleanCategory(item.category),
+      deadline: item.deadline,
+      time: item.time,
+      priority: PRIORITIES.includes(item.priority as Priority)
+        ? (item.priority as Priority)
+        : 'sedang',
+      done: item.done === true,
+      checklist: sanitizeChecklist(item.checklist),
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : item.deadline,
+    };
+    if (isValidDateKey(item.completedAt)) task.completedAt = item.completedAt;
+    out.push(task);
+  }
+  return out;
+}
+
+function localTodayKey(): string {
+  const now = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+
+function sanitizeNotes(raw: unknown): { notes: NoteItem[]; photosStripped: boolean } {
+  if (!Array.isArray(raw)) return { notes: [], photosStripped: false };
+  const notes: NoteItem[] = [];
+  let photosStripped = false;
+  for (const item of raw) {
+    if (notes.length >= 500) break;
+    if (!isRecord(item) || typeof item.id !== 'string' || item.id === '' || typeof item.title !== 'string') {
+      continue;
+    }
+    if (Array.isArray(item.photos) && item.photos.length > 0) photosStripped = true;
+    const blocks: NoteBlock[] = [];
+    if (Array.isArray(item.blocks)) {
+      item.blocks.forEach((block, index) => {
+        if (!isRecord(block)) return;
+        if (block.type === 'image') {
+          photosStripped = true;
+          return;
+        }
+        if (block.type === 'text' && typeof block.text === 'string' && blocks.length < 500) {
+          blocks.push({
+            id: typeof block.id === 'string' && block.id !== '' ? block.id : `block-${index}`,
+            type: 'text',
+            text: block.text,
+          });
+        }
+      });
+    }
+    const updatedAt =
+      typeof item.updatedAt === 'string' && isValidDateKey(item.updatedAt.slice(0, 10))
+        ? item.updatedAt.slice(0, 10)
+        : localTodayKey();
+    const note: NoteItem = {
+      id: item.id,
+      title: item.title,
+      body: typeof item.body === 'string' ? item.body : '',
+      topic: typeof item.topic === 'string' ? item.topic : 'Umum',
+      updatedAt,
+      photos: undefined,
+      blocks,
+    };
+    if (typeof item.locked === 'boolean') note.locked = item.locked;
+    if (typeof item.pinned === 'boolean') note.pinned = item.pinned;
+    if (isValidDateKey(item.deletedAt) || item.deletedAt === null) {
+      note.deletedAt = item.deletedAt;
+    }
+    notes.push(note);
+  }
+  return { notes, photosStripped };
+}
+
+function sanitizeSharedSchedules(raw: unknown): SharedSchedule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SharedSchedule[] = [];
+  for (const item of raw) {
+    if (out.length >= 100) break;
+    if (!isRecord(item) || typeof item.id !== 'string' || item.id === '' || typeof item.name !== 'string') {
+      continue;
+    }
+    out.push({
+      id: item.id,
+      name: item.name,
+      ownerName: typeof item.ownerName === 'string' ? item.ownerName : '',
+      agenda: sanitizeAgendaList(item.agenda),
+      tasks: sanitizeTaskList(item.tasks),
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : localTodayKey(),
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : localTodayKey(),
+    });
+  }
+  return out;
+}
+
+function sanitizeImportedSchedules(raw: unknown): ImportedSchedule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ImportedSchedule[] = [];
+  for (const item of raw) {
+    if (out.length >= 100) break;
+    if (!isRecord(item) || typeof item.id !== 'string' || item.id === '' || typeof item.name !== 'string') {
+      continue;
+    }
+    out.push({
+      id: item.id,
+      name: item.name,
+      sharedBy: typeof item.sharedBy === 'string' ? item.sharedBy : '',
+      agenda: sanitizeAgendaList(item.agenda),
+      tasks: sanitizeTaskList(item.tasks),
+      importedAt: typeof item.importedAt === 'string' ? item.importedAt : localTodayKey(),
+      sourceLink: typeof item.sourceLink === 'string' ? item.sourceLink : '',
+    });
+  }
+  return out;
+}
+
+function hasPhotoReference(raw: unknown): boolean {
+  if (!Array.isArray(raw)) return false;
+  return raw.some(
+    (item) =>
+      isRecord(item) &&
+      ((typeof item.photoUri === 'string' && item.photoUri !== '') ||
+        (Array.isArray(item.agenda) && hasPhotoReference(item.agenda))),
   );
 }
 
-function isValidNote(n: unknown): n is NoteItem {
-  if (!n || typeof n !== 'object') return false;
-  const x = n as Partial<NoteItem>;
-  return typeof x.id === 'string' && typeof x.title === 'string';
+/**
+ * Salinan state yang aman untuk file cadangan / hasil pemulihan:
+ * field dikenal saja, item cacat dibuang, dan semua URI foto lokal
+ * (catatan maupun agenda lama) tidak ikut. File lama tanpa field
+ * baru tetap diterima dengan default kosong.
+ */
+export function sanitizeStateForBackup(raw: unknown): ZeitplanState {
+  const s = isRecord(raw) ? raw : {};
+  const { notes } = sanitizeNotes(s.notes);
+  const completedDates = Array.isArray(s.completedDates)
+    ? [...new Set(s.completedDates.filter(isValidDateKey))].sort().slice(-5000)
+    : [];
+  return {
+    userName:
+      typeof s.userName === 'string' && s.userName.trim() !== '' ? s.userName : 'Pengguna',
+    agenda: sanitizeAgendaList(s.agenda),
+    tasks: sanitizeTaskList(s.tasks),
+    notes,
+    sharedSchedules: sanitizeSharedSchedules(s.sharedSchedules),
+    importedSchedules: sanitizeImportedSchedules(s.importedSchedules),
+    lockPatternHash: typeof s.lockPatternHash === 'string' ? s.lockPatternHash : null,
+    lockSecurityQuestionId:
+      typeof s.lockSecurityQuestionId === 'string' ? s.lockSecurityQuestionId : null,
+    lockSecurityAnswerHash:
+      typeof s.lockSecurityAnswerHash === 'string' ? s.lockSecurityAnswerHash : null,
+    completedDates,
+    seededAt: isValidDateKey(s.seededAt) ? s.seededAt : null,
+    showStreakOnHome: typeof s.showStreakOnHome === 'boolean' ? s.showStreakOnHome : undefined,
+    customCategories: sanitizeCustomCategories(s.customCategories),
+  };
 }
 
 /**
@@ -149,79 +398,42 @@ function isValidNote(n: unknown): n is NoteItem {
  * file cadangan" (tahap berikutnya — butuh pemilih file + fungsi
  * pengganti state di store).
  */
-export function parseBackupFile(jsonText: string): BackupParseResult {
+export function parseBackupFile(
+  jsonText: string,
+  language: Language = 'id',
+): BackupParseResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonText);
   } catch {
-    return { ok: false, error: 'File ini bukan file cadangan Zeitplan yang valid (JSON tidak bisa dibaca).' };
+    return { ok: false, error: translate(language, 'backup.invalidJson') };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { ok: false, error: 'File ini bukan file cadangan Zeitplan yang valid.' };
+    return { ok: false, error: translate(language, 'backup.invalidFile') };
   }
   const p = parsed as Partial<BackupFile>;
   if (p.app !== 'Zeitplan' || p.formatVersion !== BACKUP_FORMAT_VERSION) {
-    return { ok: false, error: 'File ini bukan file cadangan Zeitplan versi 1. Mungkin file dari aplikasi lain atau versi yang berbeda.' };
+    return { ok: false, error: translate(language, 'backup.wrongVersion') };
   }
   const s = p.state as Partial<ZeitplanState> | undefined;
   if (!s || !Array.isArray(s.agenda) || !Array.isArray(s.tasks) || !Array.isArray(s.notes)) {
-    return { ok: false, error: 'Isi file cadangan tidak lengkap (jadwal/tugas/catatan tidak ditemukan).' };
+    return { ok: false, error: translate(language, 'backup.incomplete') };
   }
-  const agenda = s.agenda.filter(isValidAgenda).slice(0, 500);
-  const tasks = s.tasks.filter(isValidTask).slice(0, 500).map((t) => ({
-    // Revisi v2.1.6 (perbaikan crash): normalisasi field teks supaya
-    // file cadangan yang tidak lengkap tidak mematikan aplikasi saat
-    // pencarian memanggil toLowerCase() pada field undefined.
-    ...t,
-    project: typeof t.project === 'string' ? t.project : 'Umum',
-    checklist: Array.isArray(t.checklist) ? t.checklist : [],
-  }));
-  // Foto catatan dibuang: file fotonya ada di HP lama, tidak ikut
-  // pindah. Blok gambar di catatan juga dibuang, blok teks dipertahankan.
-  let photosStripped = false;
-  const notes = (s.notes as unknown[]).filter(isValidNote).slice(0, 500).map((n) => {
-    const hadPhotos = (n.photos && n.photos.length > 0) || (n.blocks ?? []).some((b) => b.type === 'image');
-    if (hadPhotos) photosStripped = true;
-    return {
-      ...n,
-      // Normalisasi field teks (revisi v2.1.6, alasan sama seperti tugas).
-      body: typeof n.body === 'string' ? n.body : '',
-      topic: typeof n.topic === 'string' ? n.topic : 'Umum',
-      photos: undefined,
-      blocks: (n.blocks ?? [])
-        .filter((b) => b.type === 'text')
-        .map((b) => ({ ...b })),
-    };
-  });
-  const state: ZeitplanState = {
-    // Field tambahan (mis. jadwal bersama / yang dibagikan) ikut
-    // dipulihkan bila ada di file — disebar DULU supaya field yang
-    // dibersihkan di bawah tidak tertimpa data mentah.
-    ...(s as Record<string, unknown>),
-    userName: typeof s.userName === 'string' && s.userName.trim() !== '' ? s.userName : 'Pengguna',
-    agenda,
-    tasks,
-    notes,
-    completedDates: Array.isArray(s.completedDates) ? s.completedDates.filter((d) => typeof d === 'string') : [],
-    seededAt: typeof s.seededAt === 'string' ? s.seededAt : null,
-    lockPatternHash: typeof s.lockPatternHash === 'string' ? s.lockPatternHash : null,
-    lockSecurityQuestionId: typeof s.lockSecurityQuestionId === 'string' ? s.lockSecurityQuestionId : null,
-    lockSecurityAnswerHash: typeof s.lockSecurityAnswerHash === 'string' ? s.lockSecurityAnswerHash : null,
-    showStreakOnHome: s.showStreakOnHome,
-  };
-  // Pastikan field jadwal berbagi (bila ada) berbentuk array; bila
-  // bukan array, buang supaya tidak merusak state.
-  const withSharing = state as ZeitplanState & Record<string, unknown>;
-  for (const key of ['sharedSchedules', 'importedSchedules']) {
-    if (key in withSharing && !Array.isArray(withSharing[key])) {
-      delete withSharing[key];
-    }
-  }
+  const { photosStripped: notePhotosStripped } = sanitizeNotes(s.notes);
+  const photosStripped =
+    notePhotosStripped ||
+    hasPhotoReference(s.agenda) ||
+    hasPhotoReference(s.sharedSchedules) ||
+    hasPhotoReference(s.importedSchedules);
+  const state = sanitizeStateForBackup(s);
   return {
     ok: true,
     state,
     accountName: typeof p.account?.name === 'string' ? p.account.name : '',
-    exportedAt: typeof p.exportedAt === 'string' ? p.exportedAt : null,
+    exportedAt:
+      typeof p.exportedAt === 'string' && Number.isFinite(Date.parse(p.exportedAt))
+        ? p.exportedAt
+        : null,
     photosStripped,
   };
 }
