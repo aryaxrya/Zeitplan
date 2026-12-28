@@ -16,6 +16,8 @@
 import * as XLSX from 'xlsx';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import { translate } from './i18n';
+import type { Language } from './i18n';
 import { errorMessage } from './saveImage';
 
 /** Satu baris tabel jadwal — kolomnya sama dengan yang tampil di tabel. */
@@ -37,7 +39,17 @@ export interface ExcelScheduleRow {
 }
 
 /** Header kolom Excel — urutannya sama dengan kolom di tabel. */
-const HEADERS = ['Tanggal', 'Waktu', 'Agenda / Tugas', 'Lokasi', 'Pesan', 'Prioritas', 'Status'] as const;
+function excelHeaders(language: Language): string[] {
+  return [
+    translate(language, 'table.col.date'),
+    translate(language, 'table.col.time'),
+    translate(language, 'table.col.eventTask'),
+    translate(language, 'table.col.location'),
+    translate(language, 'table.col.message'),
+    translate(language, 'table.col.priority'),
+    translate(language, 'table.col.status'),
+  ];
+}
 
 /** Lebar kolom (karakter) supaya isi tidak terpotong saat dibuka. */
 const COL_WIDTHS = [
@@ -51,12 +63,17 @@ const COL_WIDTHS = [
 ];
 
 /** Bersihkan judul supaya aman dipakai sebagai nama file. */
-export function sanitizeExcelFileName(name: string): string {
+export function sanitizeExcelFileName(
+  name: string,
+  language: Language = 'id',
+): string {
   const clean = name
-    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, ' ')
     .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
     .trim();
-  return clean.length > 0 ? clean : 'Jadwal';
+  return clean.length > 0 ? clean : translate(language, 'excel.sheetName');
 }
 
 /**
@@ -68,38 +85,40 @@ export function sanitizeExcelFileName(name: string): string {
 export async function exportScheduleToExcel(
   rows: ExcelScheduleRow[],
   fileBaseName: string,
+  language: Language = 'id',
 ): Promise<{ ok: boolean; error?: string }> {
   try {
+    const headers = excelHeaders(language);
     const sheetRows = rows.map((r) => ({
-      Tanggal: r.date,
-      Waktu: r.time,
-      'Agenda / Tugas': r.title,
-      Lokasi: r.location,
-      Pesan: r.message,
-      Prioritas: r.priority,
-      Status: r.status,
+      [headers[0]]: r.date,
+      [headers[1]]: r.time,
+      [headers[2]]: r.title,
+      [headers[3]]: r.location,
+      [headers[4]]: r.message,
+      [headers[5]]: r.priority,
+      [headers[6]]: r.status,
     }));
-    const ws = XLSX.utils.json_to_sheet(sheetRows, { header: [...HEADERS] });
+    const ws = XLSX.utils.json_to_sheet(sheetRows, { header: headers });
     ws['!cols'] = COL_WIDTHS;
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Jadwal');
+    XLSX.utils.book_append_sheet(wb, ws, translate(language, 'excel.sheetName'));
     const base64 = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' });
 
-    const fileName = `${sanitizeExcelFileName(fileBaseName)}.xlsx`;
+    const fileName = `${sanitizeExcelFileName(fileBaseName, language)}.xlsx`;
     const file = new File(Paths.cache, fileName);
     // File.write() menerima base64 lewat options.encoding (SDK 58).
     await file.write(base64, { encoding: 'base64' });
 
     if (!(await Sharing.isAvailableAsync())) {
-      return { ok: false, error: 'Berbagi tidak tersedia di perangkat ini.' };
+      return { ok: false, error: translate(language, 'excel.sharingUnavailable') };
     }
     await Sharing.shareAsync(file.uri, {
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      dialogTitle: `Bagikan ${fileName}`,
+      dialogTitle: translate(language, 'excel.shareDialog', { fileName }),
       UTI: 'org.openxmlformats.spreadsheetml.sheet',
     });
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: errorMessage(err) };
+    return { ok: false, error: errorMessage(err, language) };
   }
 }
