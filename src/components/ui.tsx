@@ -14,12 +14,15 @@ import {
 import type { TextStyle, ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ChevronLeft } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check } from 'lucide-react-native';
-import { CATEGORY_COLORS, CATEGORY_COLORS_DARK, categoryColor } from '../types';
-import type { Category, Priority } from '../types';
-import { BLUE, BLUE_LIGHT, FONT, YELLOW } from '../lib/theme';
-import { useTheme } from '../lib/store';
+import { categoryColor, isBuiltinCategory } from '../types';
+import type { Category, CustomCategory, Priority } from '../types';
+import { BLUE, BLUE_LIGHT, FONT, LIGHT_THEME, YELLOW, pastelToneForHex } from '../lib/theme';
+import type { PastelSet } from '../lib/theme';
+import { useLanguage, useTheme, useZeitplan } from '../lib/store';
+import { categoryLabel, priorityLabel } from '../lib/i18n';
 
 export { BLUE, BLUE_LIGHT, FONT, YELLOW };
 /**
@@ -30,28 +33,106 @@ export { BLUE, BLUE_LIGHT, FONT, YELLOW };
  * 116px cukup untuk safe-area bawah sampai ~24px (navigasi gestur).
  */
 export const TAB_BAR_CLEARANCE = 116;
-/**
- * Konstanta warna lama (NAVY/BG/MUTED/CARD/BORDER) sudah dihapus pada
- * ronde perbaikan desain 2026-12-07: semuanya sudah tidak dipakai di
- * layar mana pun, dan CARD = '#FFFFFF' adalah latar putih solid yang
- * tidak boleh lagi dipakai di dalam kartu.
- */
 
 /**
- * Gambar Mister Owl asli (assets/adaptive-icon.png, PNG transparan).
- * Sejak revisi desain 2026-12-07, Mr. Owl TIDAK lagi tampil sebagai
- * karakter maskot di dalam aplikasi — ia hanya dipakai sebagai LOGO:
- * mark kecil di layar login, Tentang, dan avatar profil (placeholder).
- *
- * Mata ikon SUDAH diperbaiki (2026-12-08, terverifikasi piksel):
- * iris mata biru solid #2668E8 dan tidak ada lagi piksel transparan di
- * area mata, jadi logo terbaca solid di atas latar apa pun. Latar
- * #CBE9FD di bawah tetap dipertahankan sebagai jaring pengaman supaya
- * logo selalu terbaca di kedua tema.
+ * Nada pastel bento (v2.1.8): lima warna pastel tetap dari tema
+ * (ungu/kuning/hijau/biru/pink) + 'accent' yang mengikuti warna tema
+ * terpilih. Dipakai IconChip, Card pastel, dan kartu bento layar.
  */
-export const OWL_IMAGE = require('../../assets/adaptive-icon.png');
+export type PastelTone = keyof PastelSet | 'accent';
 
-/** Logo kecil Mister Owl (mark bundar) — dipakai di login & Tentang. */
+/** Warna ikon jenuh di atas chip pastel (mode terang). */
+const TONE_ICON_COLORS: Record<keyof PastelSet, string> = {
+  purple: '#7C5CFF',
+  yellow: '#D97706',
+  green: '#059669',
+  blue: '#2B6BFF',
+  pink: '#DB2777',
+};
+
+/** Nada pastel untuk tiap kategori bawaan (kartu agenda/tugas bento). */
+const CATEGORY_TONES: Record<Category, keyof PastelSet> = {
+  Kerja: 'blue',
+  Freelance: 'purple',
+  Belajar: 'green',
+  Pribadi: 'yellow',
+  Keluarga: 'pink',
+  Komunitas: 'blue',
+  Olahraga: 'green',
+  Liburan: 'pink',
+};
+
+/**
+ * Nada pastel kartu untuk satu kategori. Kategori kustom (v2.1.8)
+ * memakai nada yang hue-nya paling dekat dengan warna pilihannya;
+ * nama tak dikenal (kustom yang sudah dihapus) jatuh ke biru netral.
+ */
+export function categoryTone(
+  category: string,
+  customCategories?: CustomCategory[],
+): keyof PastelSet {
+  if (isBuiltinCategory(category)) return CATEGORY_TONES[category];
+  const custom = customCategories?.find((c) => c.name === category);
+  return custom ? pastelToneForHex(custom.color) : 'blue';
+}
+
+/**
+ * Chip ikon pastel (v2.1.8): kotak membulat berisi ikon Lucide
+ * berwarna jenuh di atas latar pastel — penyajian ikon khas Soft
+ * Pastel Bento, dipakai di menu, pengingat, dan kartu bento.
+ * `tone='accent'` mengikuti warna tema terpilih.
+ */
+export function IconChip({
+  icon: Icon,
+  tone = 'accent',
+  size = 44,
+  iconSize,
+}: {
+  icon: LucideIcon;
+  tone?: PastelTone;
+  /** Ukuran kotak chip (px). */
+  size?: number;
+  /** Ukuran ikon; default ~48% ukuran chip. */
+  iconSize?: number;
+}) {
+  const { theme, isDark } = useTheme();
+  const bg = tone === 'accent' ? theme.accentSoft : theme.pastel[tone].bg;
+  const color =
+    tone === 'accent'
+      ? theme.accent
+      : isDark
+        ? theme.pastel[tone].text
+        : TONE_ICON_COLORS[tone];
+  return (
+    <View
+      style={[
+        styles.iconChip,
+        {
+          width: size,
+          height: size,
+          borderRadius: Math.round(size * 0.36),
+          backgroundColor: bg,
+        },
+      ]}>
+      <Icon size={iconSize ?? Math.round(size * 0.48)} color={color} strokeWidth={2.2} />
+    </View>
+  );
+}
+
+/**
+ * Gambar logo burung hantu baru v2.1.8 (assets/owl-logo.png, PNG
+ * transparan hasil proses dari logo kiriman arya; ikon aplikasi,
+ * adaptive icon, favicon, splash, dan ikon notifikasi memakai
+ * turunan gambar yang sama).
+ * Logo hanya tampil sebagai mark kecil (login, Tentang, avatar profil
+ * placeholder, splash), bukan karakter maskot di dalam aplikasi.
+ * Latar #CBE9FD dipertahankan sebagai jaring pengaman supaya logo
+ * selalu terbaca di kedua tema. Komponen ini SENGAJA tidak memakai
+ * useTheme: ia juga dirender di layar muat sebelum provider siap.
+ */
+export const OWL_IMAGE = require('../../assets/owl-logo.png');
+
+/** Logo kecil burung hantu (mark bundar) — dipakai di login & Tentang. */
 export function OwlAvatar({ size = 44 }: { size?: number }) {
   return (
     <View
@@ -68,11 +149,9 @@ export function OwlAvatar({ size = 44 }: { size?: number }) {
   );
 }
 
-/** Gambar Mister Owl tanpa bingkai lingkaran (logo kecil di Tentang).
- *  Asetnya (adaptive-icon.png) adalah PNG TRANSPARAN di luar gambar
- *  burungnya; mata burungnya sendiri sudah opak (iris #2668E8,
- *  terverifikasi 2026-12-08). Gambar ini tetap ditampilkan di atas
- *  latar TERANG (#CBE9FD) supaya logo selalu terbaca di kedua tema. */
+/** Gambar logo burung hantu tanpa bingkai lingkaran (di Tentang).
+ *  Ditampilkan di atas latar TERANG (#CBE9FD) supaya logo selalu
+ *  terbaca di kedua tema. */
 export function OwlImage({ size = 96 }: { size?: number }) {
   return (
     <View
@@ -95,9 +174,9 @@ export function OwlImage({ size = 96 }: { size?: number }) {
 }
 
 /**
- * Latar gradasi untuk seluruh layar. Dipakai sebagai root di App.tsx;
- * gradasi biru dipertahankan, tetapi TIDAK ADA lagi efek kaca/blur —
- * semua permukaan di atasnya memakai warna solid (lihat theme.ts).
+ * Latar gradasi pastel untuk seluruh layar (v2.1.8): gradasi lembut
+ * turunan warna tema + dua lingkaran pastel sangat samar sebagai
+ * dekorasi bento. Semua permukaan di atasnya memakai warna solid.
  */
 export function AppBackground({
   children,
@@ -112,7 +191,37 @@ export function AppBackground({
       colors={theme.gradient as [string, string, ...string[]]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
-      style={[{ flex: 1 }, style]}>
+      style={[{ flex: 1, overflow: 'hidden' }, style]}>
+      <View
+        pointerEvents="none"
+        style={[
+          styles.bgDecor,
+          {
+            backgroundColor: theme.pastel.purple.bg,
+            opacity: 0.55,
+            width: 280,
+            height: 280,
+            borderRadius: 140,
+            top: -110,
+            right: -90,
+          },
+        ]}
+      />
+      <View
+        pointerEvents="none"
+        style={[
+          styles.bgDecor,
+          {
+            backgroundColor: theme.pastel.pink.bg,
+            opacity: 0.45,
+            width: 240,
+            height: 240,
+            borderRadius: 120,
+            bottom: -90,
+            left: -80,
+          },
+        ]}
+      />
       {children}
     </LinearGradient>
   );
@@ -120,7 +229,7 @@ export function AppBackground({
 
 /**
  * Foto profil: tampilkan foto user (URI lokal dari galeri / foto Google)
- * bila ada, kalau tidak tampilkan logo Mister Owl kecil.
+ * bila ada, kalau tidak tampilkan logo burung hantu kecil.
  */
 export function ProfilePhoto({
   photoUri,
@@ -155,17 +264,26 @@ export function SubPageHeader({
   onBack: () => void;
 }) {
   const { theme } = useTheme();
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   return (
     <View style={[styles.subHeader, { paddingTop: insets.top + 8 }]}>
       <TouchableOpacity
-        style={[styles.backButton, { backgroundColor: theme.glass, borderColor: theme.glassBorder }]}
+        style={[
+          styles.backButton,
+          {
+            backgroundColor: theme.card,
+            borderColor: theme.glassBorder,
+            shadowColor: theme.shadow,
+          },
+        ]}
         onPress={onBack}
-        accessibilityLabel="Kembali">
-        <ChevronLeft size={22} color={theme.text} />
+        accessibilityLabel={t('common.back')}
+        accessibilityRole="button">
+        <ChevronLeft size={22} color={theme.text} strokeWidth={2.4} />
       </TouchableOpacity>
       <Text style={[styles.subHeaderTitle, { color: theme.text }]}>{title}</Text>
-      <View style={{ width: 40 }} />
+      <View style={{ width: 44 }} />
     </View>
   );
 }
@@ -211,7 +329,10 @@ export function CenteredModal({
       ]).start();
     } else {
       Animated.timing(fade, { toValue: 0, duration: 140, useNativeDriver: true }).start(
-        () => {
+        ({ finished }) => {
+          // Bila modal dibuka lagi sebelum fade-out selesai, callback
+          // lama tidak boleh menyembunyikan modal yang baru dibuka.
+          if (!finished) return;
           setShow(false);
           scale.setValue(0.94);
         },
@@ -238,8 +359,8 @@ export function CenteredModal({
               wide ? styles.modalCardWide : undefined,
               {
                 transform: [{ scale }],
-                backgroundColor: forceLight ? '#FFFFFF' : theme.glassStrong,
-                borderColor: forceLight ? '#B9CBF2' : theme.glassBorder,
+                backgroundColor: forceLight ? LIGHT_THEME.card : theme.glassStrong,
+                borderColor: forceLight ? LIGHT_THEME.glassBorder : theme.glassBorder,
                 shadowColor: theme.shadow,
                 paddingBottom: insets.bottom + 18,
               },
@@ -259,14 +380,36 @@ export function CenteredModal({
 /** Alias lama — semua pemakaian sudah beralih ke CenteredModal. */
 export const ModalSheet = CenteredModal;
 
-/** Kartu solid: latar solid + border jelas (tanpa efek kaca). */
-export function Card({ children, style }: { children: React.ReactNode; style?: object }) {
+/**
+ * Kartu bento (v2.1.8): radius besar 26, bayangan sangat lembut,
+ * latar solid. `pastel` memberi latar pastel bento (border dihilangkan
+ * karena pastel sudah membedakan kartu dari latar gradasi).
+ */
+export function Card({
+  children,
+  style,
+  pastel,
+}: {
+  children: React.ReactNode;
+  style?: object;
+  pastel?: PastelTone;
+}) {
   const { theme } = useTheme();
+  const pastelBg =
+    pastel === undefined
+      ? undefined
+      : pastel === 'accent'
+        ? theme.accentSoft
+        : theme.pastel[pastel].bg;
   return (
     <View
       style={[
         styles.card,
-        { backgroundColor: theme.card, borderColor: theme.glassBorder, shadowColor: theme.shadow },
+        {
+          backgroundColor: pastelBg ?? theme.card,
+          borderColor: pastelBg ? 'transparent' : theme.glassBorder,
+          shadowColor: theme.shadow,
+        },
         style,
       ]}>
       {children}
@@ -297,19 +440,19 @@ export function SectionTitle({
   );
 }
 
-export function CategoryChip({ category }: { category: Category }) {
-  const color = CATEGORY_COLORS[category];
-  const { theme, isDark } = useTheme();
-  // Di mode gelap, teks kategori memakai varian warna yang lebih terang
-  // (CATEGORY_COLORS_DARK) supaya terbaca di atas chip navy. Titik
-  // warna di depan teks memakai varian yang sama — warna dasar (mis.
-  // Kerja #2668E8) hampir tidak kelihatan di atas chip navy.
-  const textColor = isDark ? CATEGORY_COLORS_DARK[category] : color;
-  const dotColor = categoryColor(category, isDark);
+/**
+ * Chip kategori pastel (v2.1.8): latar = warna kategori sangat muda
+ * (alpha), titik + teks = warna kategori jenuh (varian terang di mode
+ * gelap supaya terbaca).
+ */
+export function CategoryChip({ category }: { category: string }) {
+  const { isDark } = useTheme();
+  const { state, language } = useZeitplan();
+  const color = categoryColor(category, isDark, state.customCategories);
   return (
-    <View style={[styles.chip, { backgroundColor: theme.chipBg }]}>
-      <View style={[styles.chipDot, { backgroundColor: dotColor }]} />
-      <Text style={[styles.chipText, { color: textColor }]}>{category}</Text>
+    <View style={[styles.chip, { backgroundColor: `${color}${isDark ? '2E' : '1F'}` }]}>
+      <View style={[styles.chipDot, { backgroundColor: color }]} />
+      <Text style={[styles.chipText, { color }]}>{categoryLabel(language, category)}</Text>
     </View>
   );
 }
@@ -319,14 +462,13 @@ export function CategoryChip({ category }: { category: Category }) {
  * `textDecorationLine: 'line-through'`.
  *
  * Penyebab bug coretan 2026-12-08: `textDecorationLine` pada font
- * kustom (Plus Jakarta Sans) di Android tidak selalu me-render ulang
- * dengan benar saat state `done` di-toggle berulang — garis kadang
- * muncul, kadang tidak, dan tipis (1px) sehingga susah kelihatan.
- * Garis eksplisit ini dirender sebagai View yang visibilitasnya
- * dikendalikan LANGSUNG oleh prop `struck`, jadi muncul/hilangnya
- * dijamin mengikuti state. Tebal 2.5px, warna `theme.strike` (merah
- * di mode terang, kuning cerah di mode gelap), diposisikan tepat di
- * tengah tinggi teks.
+ * kustom di Android tidak selalu me-render ulang dengan benar saat
+ * state `done` di-toggle berulang — garis kadang muncul, kadang
+ * tidak, dan tipis (1px) sehingga susah kelihatan. Garis eksplisit ini
+ * dirender sebagai View yang visibilitasnya dikendalikan LANGSUNG oleh
+ * prop `struck`, jadi muncul/hilangnya dijamin mengikuti state. Tebal
+ * 2.5px, warna `theme.strike` (merah di mode terang, kuning cerah di
+ * mode gelap), diposisikan tepat di tengah tinggi teks.
  */
 export function StrikeText({
   children,
@@ -353,21 +495,33 @@ export function StrikeText({
   );
 }
 
-const PRIORITY_STYLE: Record<Priority, { label: string; bg: string; fg: string }> = {
-  tinggi: { label: 'Tinggi', bg: '#FEE2E2', fg: '#B91C1C' },
-  sedang: { label: 'Sedang', bg: '#FEF3C7', fg: '#B45309' },
-  rendah: { label: 'Rendah', bg: '#DCFCE7', fg: '#15803D' },
+/** Prioritas → nada pastel bento (tinggi pink, sedang kuning, rendah hijau). */
+const PRIORITY_TONES: Record<Priority, { tone: keyof PastelSet }> = {
+  tinggi: { tone: 'pink' },
+  sedang: { tone: 'yellow' },
+  rendah: { tone: 'green' },
 };
 
 export function PriorityBadge({ priority }: { priority: Priority }) {
-  const s = PRIORITY_STYLE[priority];
+  const { theme } = useTheme();
+  const { language } = useLanguage();
+  const s = PRIORITY_TONES[priority];
+  const pastel = theme.pastel[s.tone];
   return (
-    <View style={[styles.priority, { backgroundColor: s.bg }]}>
-      <Text style={[styles.priorityText, { color: s.fg }]}>{s.label}</Text>
+    <View style={[styles.priority, { backgroundColor: pastel.bg }]}>
+      <Text style={[styles.priorityText, { color: pastel.text }]}>
+        {priorityLabel(language, priority)}
+      </Text>
     </View>
   );
 }
 
+/**
+ * Tombol utama gradasi aksen tema (v2.1.8). Warna teks/ikon mengikuti
+ * `theme.onAccent` (putih atau gelap, dipilih tema via kontras) —
+ * ikon yang diteruskan pemanggil diwarnai ulang agar selalu terbaca
+ * di atas gradasi aksen apa pun (mis. tema kuning).
+ */
 export function PrimaryButton({
   label,
   onPress,
@@ -379,31 +533,38 @@ export function PrimaryButton({
   disabled?: boolean;
   icon?: React.ReactNode;
 }) {
+  const { theme } = useTheme();
+  const coloredIcon = React.isValidElement(icon)
+    ? React.cloneElement(icon as React.ReactElement<{ color?: string }>, {
+        color: theme.onAccent,
+      })
+    : icon;
   return (
     <TouchableOpacity
       style={[styles.button, disabled ? styles.buttonDisabled : undefined]}
       onPress={onPress}
       disabled={disabled}
-      activeOpacity={0.85}>
+      activeOpacity={0.85}
+      accessibilityRole="button">
       <LinearGradient
-        colors={[BLUE, BLUE_LIGHT]}
+        colors={theme.accentGradient as [string, string, ...string[]]}
         start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
+        end={{ x: 1, y: 1 }}
         style={styles.buttonGradient}>
         <View style={styles.buttonInner}>
-          {icon}
-          <Text style={styles.buttonText}>{label}</Text>
+          {coloredIcon}
+          <Text style={[styles.buttonText, { color: theme.onAccent }]}>{label}</Text>
         </View>
       </LinearGradient>
     </TouchableOpacity>
   );
 }
 
-/** Kotak centang vektor (menggantikan emoji centang/kotak kosong). */
+/** Kotak centang vektor membulat (menggantikan emoji centang/kotak kosong). */
 export function CheckBox({
   checked,
   onPress,
-  size = 24,
+  size = 26,
 }: {
   checked: boolean;
   onPress: () => void;
@@ -414,19 +575,21 @@ export function CheckBox({
     <TouchableOpacity
       onPress={onPress}
       hitSlop={6}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked }}
       style={[
         styles.checkbox,
         {
           width: size,
           height: size,
-          borderRadius: 7,
+          borderRadius: Math.round(size * 0.34),
           // Border & latar khusus checkbox (bukan theme.border): di mode
-          // gelap, border lama hampir tidak kelihatan di atas kartu navy.
-          borderColor: checked ? BLUE : theme.checkboxBorder,
-          backgroundColor: checked ? BLUE : theme.checkboxBg,
+          // gelap, border lama hampir tidak kelihatan di atas kartu.
+          borderColor: checked ? theme.accentSolid : theme.checkboxBorder,
+          backgroundColor: checked ? theme.accentSolid : theme.checkboxBg,
         },
       ]}>
-      {checked ? <Check size={size - 8} color="#fff" strokeWidth={3} /> : null}
+      {checked ? <Check size={size - 9} color={theme.onAccent} strokeWidth={3.2} /> : null}
     </TouchableOpacity>
   );
 }
@@ -446,7 +609,7 @@ export function EmptyState({
   return (
     <View style={styles.empty}>
       {icon ? (
-        <View style={styles.emptyIcon}>{icon}</View>
+        <View style={[styles.emptyIcon, { backgroundColor: theme.accentSoft }]}>{icon}</View>
       ) : (
         <Text style={styles.emptyEmoji}>{emoji ?? ''}</Text>
       )}
@@ -457,6 +620,8 @@ export function EmptyState({
 }
 
 const styles = StyleSheet.create({
+  bgDecor: { position: 'absolute' },
+  iconChip: { alignItems: 'center', justifyContent: 'center' },
   owl: {
     alignItems: 'center',
     backgroundColor: '#CBE9FD',
@@ -474,54 +639,59 @@ const styles = StyleSheet.create({
   },
   backButton: {
     alignItems: 'center',
-    borderRadius: 999,
+    borderRadius: 16,
     borderWidth: 1,
-    height: 40,
+    elevation: 2,
+    height: 44,
     justifyContent: 'center',
-    width: 40,
+    shadowOffset: { height: 3, width: 0 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    width: 44,
   },
-  subHeaderTitle: { fontFamily: FONT.bold, fontSize: 18 },
+  subHeaderTitle: { fontFamily: FONT.extraBold, fontSize: 20, letterSpacing: -0.3 },
   modalOverlay: {
     alignItems: 'center',
     // Lapisan gelap peredup di belakang pop-up (bukan efek kaca).
-    backgroundColor: 'rgba(3,25,91,0.55)',
+    backgroundColor: 'rgba(12,10,40,0.52)',
     flex: 1,
     justifyContent: 'center',
     paddingHorizontal: 20,
   },
   modalCard: {
-    borderRadius: 24,
+    borderRadius: 28,
     borderWidth: 1,
     elevation: 16,
     maxHeight: '86%',
-    paddingHorizontal: 18,
-    paddingTop: 18,
-    shadowOffset: { height: 8, width: 0 },
-    shadowOpacity: 0.25,
-    shadowRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    shadowOffset: { height: 10, width: 0 },
+    shadowOpacity: 0.22,
+    shadowRadius: 28,
     width: '100%',
   },
   modalCardWide: { maxHeight: '88%' },
   card: {
-    borderRadius: 20,
+    borderRadius: 26,
     borderWidth: 1,
-    elevation: 3,
-    padding: 16,
-    shadowOffset: { height: 3, width: 0 },
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
+    elevation: 2,
+    padding: 18,
+    shadowOffset: { height: 4, width: 0 },
+    shadowOpacity: 0.07,
+    shadowRadius: 16,
   },
-  sectionTitle: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 10, marginTop: 20 },
-  sectionTitleText: { fontSize: 18, fontFamily: FONT.bold },
+  sectionTitle: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 12, marginTop: 24 },
+  sectionTitleText: { fontSize: 19, fontFamily: FONT.extraBold, letterSpacing: -0.3 },
   sectionSubtitle: { fontFamily: FONT.regular, fontSize: 13, marginTop: 2 },
   chip: {
     alignItems: 'center',
+    alignSelf: 'flex-start',
     borderRadius: 999,
     flexDirection: 'row',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
-  chipDot: { borderRadius: 4, height: 8, marginRight: 5, width: 8 },
+  chipDot: { borderRadius: 4, height: 8, marginRight: 6, width: 8 },
   chipText: { fontSize: 11, fontFamily: FONT.bold, lineHeight: 14 },
   /** Garis coret eksplisit untuk StrikeText (lihat komponen di atas). */
   strikeWrap: { alignSelf: 'flex-start', position: 'relative' },
@@ -534,28 +704,40 @@ const styles = StyleSheet.create({
     right: 0,
     top: '50%',
   },
-  priority: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  priority: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   priorityText: { fontSize: 11, fontFamily: FONT.bold },
   button: {
-    borderRadius: 14,
+    borderRadius: 18,
     overflow: 'hidden',
   },
   buttonDisabled: { opacity: 0.5 },
   buttonGradient: {
     alignItems: 'center',
-    paddingVertical: 13,
+    paddingVertical: 15,
   },
-  buttonInner: { alignItems: 'center', flexDirection: 'row', gap: 6 },
-  buttonText: { color: '#fff', fontSize: 15, fontFamily: FONT.bold },
+  buttonInner: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  buttonText: { fontSize: 15, fontFamily: FONT.extraBold },
   checkbox: {
     alignItems: 'center',
     borderWidth: 2,
     justifyContent: 'center',
-    marginRight: 10,
+    marginRight: 12,
   },
-  empty: { alignItems: 'center', paddingVertical: 32 },
-  emptyIcon: { alignItems: 'center', justifyContent: 'center' },
+  empty: { alignItems: 'center', paddingHorizontal: 16, paddingVertical: 28 },
+  emptyIcon: {
+    alignItems: 'center',
+    borderRadius: 26,
+    height: 76,
+    justifyContent: 'center',
+    width: 76,
+  },
   emptyEmoji: { fontFamily: FONT.regular, fontSize: 40 },
-  emptyTitle: { fontSize: 16, fontFamily: FONT.bold, marginTop: 8 },
-  emptySubtitle: { fontFamily: FONT.regular, fontSize: 13, marginTop: 4, textAlign: 'center' },
+  emptyTitle: { fontSize: 16, fontFamily: FONT.extraBold, marginTop: 12 },
+  emptySubtitle: {
+    fontFamily: FONT.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 4,
+    textAlign: 'center',
+  },
 });
