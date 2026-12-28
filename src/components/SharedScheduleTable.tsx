@@ -19,8 +19,10 @@ import { Download } from 'lucide-react-native';
 import { formatDateShort, dayNameShort, timeToMinutes, todayKey } from '../lib/dates';
 import { errorMessage, isNativeModuleMissingError, saveImageToGallery, shareImage } from '../lib/saveImage';
 import { exportScheduleToExcel, type ExcelScheduleRow } from '../lib/excelExport';
-import type { AgendaItem, Category, Priority, TaskItem } from '../types';
+import type { AgendaItem, Priority, TaskItem } from '../types';
 import { BLUE, BLUE_LIGHT, FONT, PrimaryButton, PriorityBadge } from './ui';
+import { useLanguage, useTheme } from '../lib/store';
+import { priorityLabel, type Language } from '../lib/i18n';
 
 /** Palet TERANG eksplisit — sama seperti tabel mingguan di ScheduleScreen. */
 const LIGHT_TABLE = {
@@ -44,14 +46,17 @@ const TABLE_WIDTH = 800;
 interface TableRow {
   id: string;
   dateLabel: string;
+  /** Agenda berulang mingguan: dateLabel = nama hari, akhiran ditambah saat render. */
+  weekly?: boolean;
   /** Kunci urut tanggal: "YYYY-MM-DD", atau '9999-99-99' untuk agenda mingguan. */
   dateSort: string;
   time: string;
   timeSort: number;
   title: string;
-  category: Category;
+  category: string;
   priority: Priority | null;
-  status: string;
+  /** Kode status internal; label tampil diterjemahkan saat dirender. */
+  status: 'scheduled' | 'done' | 'overdue' | 'pending';
   done: boolean;
   /** Lokasi agenda; kosong untuk tugas. */
   location: string;
@@ -59,19 +64,21 @@ interface TableRow {
   message: string;
 }
 
-function buildRows(agenda: AgendaItem[], tasks: TaskItem[]): TableRow[] {
+function buildRows(agenda: AgendaItem[], tasks: TaskItem[], language: Language): TableRow[] {
   const rows: TableRow[] = [];
   for (const a of agenda) {
     rows.push({
       id: `a-${a.id}`,
-      dateLabel: a.date ? formatDateShort(a.date) : `${dayNameShort(a.day)} (mingguan)`,
-      dateSort: a.date ?? '9999-99-99',
+      dateLabel: a.date ? formatDateShort(a.date, language) : dayNameShort(a.day, language),
+      weekly: !a.date,
+      // Agenda mingguan sesudah agenda bertanggal, terurut Senin–Minggu.
+      dateSort: a.date ?? `9999-99-9${Math.max(0, Math.min(6, a.day))}`,
       time: `${a.start}–${a.end}`,
       timeSort: timeToMinutes(a.start),
       title: a.title,
       category: a.category,
       priority: null,
-      status: 'Terjadwal',
+      status: 'scheduled',
       done: false,
       location: a.location ?? '',
       message: a.note ?? '',
@@ -80,14 +87,14 @@ function buildRows(agenda: AgendaItem[], tasks: TaskItem[]): TableRow[] {
   for (const t of tasks) {
     rows.push({
       id: `t-${t.id}`,
-      dateLabel: formatDateShort(t.deadline),
+      dateLabel: formatDateShort(t.deadline, language),
       dateSort: t.deadline,
       time: t.time,
       timeSort: timeToMinutes(t.time),
       title: t.title,
       category: t.category,
       priority: t.priority,
-      status: t.done ? 'Selesai' : t.deadline < todayKey() ? 'Terlewat' : 'Belum',
+      status: t.done ? 'done' : t.deadline < todayKey() ? 'overdue' : 'pending',
       done: t.done,
       // Tugas tidak punya lokasi/pesan — tampil "—" di tabel & Excel.
       location: '',
@@ -104,13 +111,13 @@ function buildRows(agenda: AgendaItem[], tasks: TaskItem[]): TableRow[] {
   return rows;
 }
 
-function statusColors(status: string): { bg: string; fg: string } {
+function statusColors(status: TableRow['status']): { bg: string; fg: string } {
   switch (status) {
-    case 'Selesai':
+    case 'done':
       return { bg: '#DCFCE7', fg: '#15803D' };
-    case 'Terlewat':
+    case 'overdue':
       return { bg: '#FEE2E2', fg: '#B91C1C' };
-    case 'Terjadwal':
+    case 'scheduled':
       return { bg: '#DBEAFE', fg: '#1D4ED8' };
     default:
       return { bg: '#FEF3C7', fg: '#B45309' };
@@ -132,13 +139,29 @@ export default function SharedScheduleTable({
   // Ref bertipe `any`: @types/react-native 0.73 mendeklarasikan View
   // sebagai ForwardRefExoticComponent sehingga `useRef<View>` terurai
   // ke tipe komponen, bukan instance — captureRef menolaknya.
+  const { theme } = useTheme();
+  const { t, language } = useLanguage();
   const tableShotRef = useRef<any>(null);
   const tableHeightRef = useRef(0);
   const [pngWidth, setPngWidth] = useState<number>(1080);
   const [pngBusy, setPngBusy] = useState(false);
   const [excelBusy, setExcelBusy] = useState(false);
 
-  const rows = useMemo(() => buildRows(agenda, tasks), [agenda, tasks]);
+  const rows = useMemo(() => buildRows(agenda, tasks, language), [agenda, tasks, language]);
+
+  /** Label status untuk ditampilkan (tabel, PNG, Excel) sesuai bahasa. */
+  const statusLabel = (status: TableRow['status']): string =>
+    status === 'done'
+      ? t('common.done')
+      : status === 'overdue'
+        ? t('table.status.overdue')
+        : status === 'scheduled'
+          ? t('table.status.scheduled')
+          : t('table.status.pending');
+
+  /** Tanggal tampil: agenda mingguan diberi akhiran "(mingguan)"/"(weekly)". */
+  const dateLabel = (row: TableRow): string =>
+    row.weekly ? t('table.weeklyDay', { day: row.dateLabel }) : row.dateLabel;
 
   /**
    * Unduh tabel sebagai file Excel (.xlsx) lewat lembar berbagi sistem.
@@ -150,17 +173,17 @@ export default function SharedScheduleTable({
     setExcelBusy(true);
     try {
       const excelRows: ExcelScheduleRow[] = rows.map((r) => ({
-        date: r.dateLabel,
+        date: dateLabel(r),
         time: r.time,
         title: r.title,
         location: r.location,
         message: r.message,
-        priority: r.priority ?? '—',
-        status: r.status,
+        priority: r.priority ? priorityLabel(language, r.priority) : '—',
+        status: statusLabel(r.status),
       }));
-      const result = await exportScheduleToExcel(excelRows, title);
+      const result = await exportScheduleToExcel(excelRows, title, language);
       if (!result.ok) {
-        Alert.alert('Gagal mengunduh Excel', `${result.error ?? 'Tabel tidak bisa dibuat.'} Coba lagi.`);
+        Alert.alert(t('table.excelFailedTitle'), t('table.errorTryAgain', { error: result.error ?? t('table.excelFailedFallback') }));
       }
     } finally {
       setExcelBusy(false);
@@ -176,7 +199,7 @@ export default function SharedScheduleTable({
   const downloadTablePng = async () => {
     if (!tableShotRef.current) return;
     if (tableHeightRef.current <= 0) {
-      Alert.alert('Tabel belum siap', 'Tunggu sebentar lalu coba unduh lagi.');
+      Alert.alert(t('table.notReadyTitle'), t('table.notReadyMessage'));
       return;
     }
     setPngBusy(true);
@@ -187,20 +210,20 @@ export default function SharedScheduleTable({
         width: pngWidth,
         height: Math.round((pngWidth * tableHeightRef.current) / TABLE_WIDTH),
       });
-      const result = await saveImageToGallery(uri);
+      const result = await saveImageToGallery(uri, language);
       if (result.ok) {
         Alert.alert(
-          'Tabel tersimpan',
-          `Tabel "${title}" (${pngWidth} px) tersimpan di galeri.`,
+          t('table.savedTitle'),
+          t('table.savedMessage', { title, width: pngWidth }),
           [
-            { text: 'Tutup', style: 'cancel' },
+            { text: t('common.close'), style: 'cancel' },
             {
-              text: 'Bagikan',
+              text: t('common.share'),
               onPress: () => {
                 void (async () => {
-                  const r = await shareImage(uri, `Bagikan tabel ${title}`);
+                  const r = await shareImage(uri, t('table.shareTitle', { title }), language);
                   if (!r.ok) {
-                    Alert.alert('Gagal membagikan', `${r.error ?? 'Tabel tidak bisa dibagikan.'} Coba lagi.`);
+                    Alert.alert(t('table.shareFailedTitle'), t('table.errorTryAgain', { error: r.error ?? t('table.shareFailedFallback') }));
                   }
                 })();
               },
@@ -211,30 +234,30 @@ export default function SharedScheduleTable({
       }
       if (result.reason === 'permission') {
         Alert.alert(
-          'Izin galeri dibutuhkan',
-          'Izinkan Zeitplan mengakses galeri supaya tabel bisa disimpan sebagai PNG.',
+          t('table.galleryPermissionTitle'),
+          t('table.galleryPermissionMessage'),
         );
         return;
       }
       if (result.reason === 'unavailable') {
         Alert.alert(
-          'Unduh PNG belum bisa di sini',
-          'Penangkapan gambar tidak tersedia di perangkat ini. Coba lagi nanti.',
+          t('table.pngUnavailableTitle'),
+          t('table.captureUnavailableMessage'),
         );
         return;
       }
       Alert.alert(
-        'Gagal menyimpan',
-        `Tabel tidak bisa disimpan.${result.error ? ` (${result.error})` : ''} Coba lagi, atau bagikan saja.`,
+        t('table.saveFailedTitle'),
+        t('table.saveFailedMessage', { detail: result.error ? ` (${result.error})` : '' }),
         [
-          { text: 'Tutup', style: 'cancel' },
+          { text: t('common.close'), style: 'cancel' },
           {
-            text: 'Bagikan',
+            text: t('common.share'),
             onPress: () => {
               void (async () => {
-                const r = await shareImage(uri, `Bagikan tabel ${title}`);
+                const r = await shareImage(uri, t('table.shareTitle', { title }), language);
                 if (!r.ok) {
-                  Alert.alert('Gagal membagikan', `${r.error ?? 'Tabel tidak bisa dibagikan.'} Coba lagi.`);
+                  Alert.alert(t('table.shareFailedTitle'), t('table.errorTryAgain', { error: r.error ?? t('table.shareFailedFallback') }));
                 }
               })();
             },
@@ -244,11 +267,11 @@ export default function SharedScheduleTable({
     } catch (err) {
       if (isNativeModuleMissingError(err)) {
         Alert.alert(
-          'Unduh PNG belum bisa di sini',
-          'Penangkapan gambar tidak tersedia di perangkat ini. Coba lagi nanti.',
+          t('table.pngUnavailableTitle'),
+          t('table.captureUnavailableMessage'),
         );
       } else {
-        Alert.alert('Gagal mengunduh', `Tabel tidak bisa ditangkap. (${errorMessage(err)}) Coba lagi.`);
+        Alert.alert(t('table.downloadFailedTitle'), t('table.captureFailedMessage', { error: errorMessage(err, language) }));
       }
     } finally {
       setPngBusy(false);
@@ -276,18 +299,18 @@ export default function SharedScheduleTable({
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.tableHead}>
-            <Text style={[styles.th, { width: 100 }]}>Tanggal</Text>
-            <Text style={[styles.th, { width: 80 }]}>Waktu</Text>
-            <Text style={[styles.th, { width: 160, flex: 0 }]}>Agenda / Tugas</Text>
-            <Text style={[styles.th, { width: 120 }]}>Lokasi</Text>
-            <Text style={[styles.th, { width: 140 }]}>Pesan</Text>
-            <Text style={[styles.th, { width: 84 }]}>Prioritas</Text>
-            <Text style={[styles.th, { width: 84 }]}>Status</Text>
+            <Text style={[styles.th, { width: 100 }]}>{t('table.col.date')}</Text>
+            <Text style={[styles.th, { width: 80 }]}>{t('table.col.time')}</Text>
+            <Text style={[styles.th, { width: 160, flex: 0 }]}>{t('table.col.eventTask')}</Text>
+            <Text style={[styles.th, { width: 120 }]}>{t('table.col.location')}</Text>
+            <Text style={[styles.th, { width: 140 }]}>{t('table.col.message')}</Text>
+            <Text style={[styles.th, { width: 84 }]}>{t('table.col.priority')}</Text>
+            <Text style={[styles.th, { width: 84 }]}>{t('table.col.status')}</Text>
           </LinearGradient>
           {rows.length === 0 ? (
             <View style={styles.emptyRow}>
               <Text style={[styles.td, { color: LIGHT_TABLE.muted }]}>
-                Belum ada agenda atau tugas di jadwal ini.
+                {t('table.empty')}
               </Text>
             </View>
           ) : (
@@ -304,7 +327,7 @@ export default function SharedScheduleTable({
                     },
                   ]}>
                   <Text style={[styles.td, { width: 100, color: LIGHT_TABLE.text }]}>
-                    {item.dateLabel}
+                    {dateLabel(item)}
                   </Text>
                   <Text style={[styles.td, { width: 80, color: LIGHT_TABLE.text }]}>
                     {item.time}
@@ -332,7 +355,7 @@ export default function SharedScheduleTable({
                   </View>
                   <View style={{ width: 84, justifyContent: 'center' }}>
                     <View style={[styles.statusChip, { backgroundColor: sc.bg }]}>
-                      <Text style={[styles.statusText, { color: sc.fg }]}>{item.status}</Text>
+                      <Text style={[styles.statusText, { color: sc.fg }]}>{statusLabel(item.status)}</Text>
                     </View>
                   </View>
                 </View>
@@ -344,7 +367,7 @@ export default function SharedScheduleTable({
 
       {/* Unduh tabel sebagai PNG — resolusi diatur manual */}
       <Text style={[styles.formLabel, { color: LIGHT_TABLE.muted, marginTop: 16 }]}>
-        Resolusi unduhan (lebar)
+        {t('table.resolutionLabel')}
       </Text>
       <View style={styles.chipRow}>
         {PNG_WIDTHS.map((w) => (
@@ -352,14 +375,14 @@ export default function SharedScheduleTable({
             key={w}
             style={[
               styles.resButton,
-              { backgroundColor: pngWidth === w ? BLUE : LIGHT_TABLE.rowAlt },
+              { backgroundColor: pngWidth === w ? theme.accentSolid : LIGHT_TABLE.rowAlt },
             ]}
             onPress={() => setPngWidth(w)}
-            accessibilityLabel={`Resolusi ${w} piksel`}>
+            accessibilityLabel={t('table.resolutionA11y', { width: w })}>
             <Text
               style={[
                 styles.resButtonText,
-                { color: pngWidth === w ? '#fff' : LIGHT_TABLE.text },
+                { color: pngWidth === w ? theme.onAccent : LIGHT_TABLE.text },
               ]}>
               {w} px
             </Text>
@@ -368,35 +391,34 @@ export default function SharedScheduleTable({
       </View>
       <View style={{ marginTop: 4 }}>
         <PrimaryButton
-          label={pngBusy ? 'Mengunduh…' : 'Unduh PNG'}
-          icon={<Download size={18} color="#fff" />}
+          label={pngBusy ? t('table.downloading') : t('table.downloadPng')}
+          icon={<Download size={18} color={theme.onAccent} />}
           onPress={downloadTablePng}
           disabled={pngBusy}
         />
       </View>
       <Text style={[styles.pngHint, { color: LIGHT_TABLE.muted }]}>
-        PNG memuat seluruh tabel (semua kolom & baris) dan tersimpan di galeri.
+        {t('table.pngHint')}
       </Text>
 
       {/* Unduh tabel sebagai Excel — lewat lembar berbagi sistem */}
       <View style={{ marginTop: 12 }}>
         <PrimaryButton
-          label={excelBusy ? 'Membuat Excel…' : 'Unduh Excel'}
-          icon={<Download size={18} color="#fff" />}
+          label={excelBusy ? t('table.creatingExcel') : t('table.downloadExcel')}
+          icon={<Download size={18} color={theme.onAccent} />}
           onPress={downloadTableExcel}
           disabled={excelBusy}
         />
       </View>
       <Text style={[styles.pngHint, { color: LIGHT_TABLE.muted }]}>
-        Excel berisi tabel yang sama (tanggal, waktu, judul, lokasi, pesan,
-        prioritas, status) dan bisa dibuka di Excel / Google Sheets.
+        {t('table.excelHint')}
       </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  title: { fontSize: 17, fontFamily: FONT.bold, marginBottom: 4 },
+  title: { fontSize: 18, fontFamily: FONT.extraBold, letterSpacing: -0.3, marginBottom: 4 },
   subtitle: { fontFamily: FONT.regular, fontSize: 13, marginBottom: 12 },
   formLabel: { fontFamily: FONT.bold, fontSize: 12, marginBottom: 6 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
