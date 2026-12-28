@@ -11,8 +11,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Bell, CalendarDays, ListChecks } from 'lucide-react-native';
 import { FlameIcon, getStreakStage, weekProgress } from '../components/FlameIcon';
 import WeatherCard from '../components/WeatherCard';
-import { NOTIF_CENTER_OPENED_KEY } from './NotificationsScreen';
-import { unreadGreetingCount } from '../lib/holidays';
+import {
+  NOTIF_CENTER_OPENED_KEY,
+  NOTIF_INBOX_DISMISSED_KEY,
+  applyInboxDismissal,
+  buildNotificationInbox,
+  parseInboxDismissal,
+  unreadInboxCount,
+} from '../lib/notificationInbox';
 import { useLanguage, useTheme, useZeitplan } from '../lib/store';
 import { agendasToday } from '../lib/agenda';
 import { allReminders } from '../lib/reminders';
@@ -55,19 +61,27 @@ export default function TodayScreen({
   const { state, streak, showStreakOnHome, toggleTask, account } = useZeitplan();
   const { theme } = useTheme();
   const { t, language } = useLanguage();
-  // Badge lonceng: ucapan hari penting baru sejak Pusat Notifikasi
-  // terakhir dibuka. Layar ini me-mount ulang tiap tab Beranda dibuka
-  // (dan setelah kembali dari Pusat Notifikasi), jadi badge selalu
-  // segar tanpa perlu sinyal tambahan.
+  // Badge lonceng (v2.1.9): jumlah item kotak masuk Pusat
+  // Notifikasi (pengingat agenda/tugas + ucapan hari penting yang
+  // sudah tiba, setelah saringan hapus) yang belum dilihat sejak
+  // Pusat Notifikasi terakhir dibuka. Layar ini me-mount ulang tiap
+  // tab Beranda dibuka (dan setelah kembali dari Pusat Notifikasi),
+  // jadi badge selalu segar tanpa perlu sinyal tambahan.
   const [unreadCount, setUnreadCount] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    AsyncStorage.getItem(NOTIF_CENTER_OPENED_KEY)
-      .then((raw) => {
+    AsyncStorage.multiGet([NOTIF_CENTER_OPENED_KEY, NOTIF_INBOX_DISMISSED_KEY])
+      .then((entries) => {
         if (cancelled) return;
-        const lastOpened = raw ? Number(raw) : null;
+        const rawOpened = entries[0]?.[1];
+        const lastOpened = rawOpened ? Number(rawOpened) : null;
+        const items = applyInboxDismissal(
+          buildNotificationInbox(state.agenda, state.tasks, language),
+          parseInboxDismissal(entries[1]?.[1] ?? null),
+        );
         setUnreadCount(
-          unreadGreetingCount(
+          unreadInboxCount(
+            items,
             lastOpened !== null && Number.isFinite(lastOpened) ? lastOpened : null,
           ),
         );
@@ -76,7 +90,7 @@ export default function TodayScreen({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [language, state.agenda, state.tasks]);
   const today = todayKey();
   const weekday = todayWeekday();
   const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
