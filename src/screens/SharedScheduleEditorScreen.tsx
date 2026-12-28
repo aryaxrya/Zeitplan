@@ -176,6 +176,10 @@ export default function SharedScheduleEditorScreen({
   // Revisi v2.1.7: form ubah tugas di jadwal bersama juga bisa ubah jam
   // deadline (seperti layar Tugas) — sebelumnya hanya tanggal.
   const [editTaskTime, setEditTaskTime] = useState('19:00');
+  // v3.0.0: Prioritas + Kategori juga bisa diubah saat edit tugas
+  // bersama, sama seperti form tambah (termasuk kategori kustom).
+  const [editTaskPriority, setEditTaskPriority] = useState<Priority>('sedang');
+  const [editTaskCategory, setEditTaskCategory] = useState<string>('Kerja');
   const [subtaskDrafts, setSubtaskDrafts] = useState<Record<string, string>>({});
 
   // --- Tabel & bagikan ---
@@ -383,6 +387,38 @@ export default function SharedScheduleEditorScreen({
     setTaskAddOpen(false);
   };
 
+  /** Pemilih prioritas tugas dipakai form tambah DAN edit (v3.0.0). */
+  const taskPriorityPicker = (value: Priority, onChange: (p: Priority) => void) => (
+    <>
+      <Text style={[styles.formLabel, { color: theme.muted }]}>{t('schedule.colPriority')}</Text>
+      <View style={styles.chipRow}>
+        {PRIORITIES.map((p) => (
+          <TouchableOpacity
+            key={p}
+            style={[styles.miniButton, { backgroundColor: value === p ? theme.accentSolid : theme.chipBg }]}
+            onPress={() => onChange(p)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: value === p }}>
+            <Text style={[styles.miniText, { color: value === p ? theme.onAccent : theme.text }]}>
+              {p === 'tinggi' ? t('sharedEditor.priorityHigh') : priorityLabel(language, p)}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </>
+  );
+
+  /** Pemilih kategori tugas dipakai form tambah DAN edit (v3.0.0). */
+  const taskCategoryPicker = (value: string, onChange: (c: string) => void) => (
+    <>
+      <Text style={[styles.formLabel, { color: theme.muted }]}>{t('schedule.category')}</Text>
+      {/* Chip kategori bawaan + kustom + tombol buat kategori (v2.1.8). */}
+      <View style={{ marginBottom: 16 }}>
+        <CategoryPicker value={value} onChange={onChange} />
+      </View>
+    </>
+  );
+
   const saveTaskEdit = (id: string) => {
     if (!schedule) return;
     const patch: Partial<TaskItem> = {};
@@ -390,6 +426,8 @@ export default function SharedScheduleEditorScreen({
     if (cleanTitle) patch.title = cleanTitle;
     if (editTaskDeadline) patch.deadline = editTaskDeadline;
     if (editTaskTime) patch.time = editTaskTime;
+    patch.priority = editTaskPriority;
+    if (editTaskCategory) patch.category = editTaskCategory;
     updateSharedTask(schedule.id, id, patch);
     setEditingTaskId(null);
   };
@@ -658,6 +696,8 @@ export default function SharedScheduleEditorScreen({
                       />
                       <TimeField label={t('sharedEditor.deadlineTime')} value={editTaskTime} onChange={setEditTaskTime} />
                       <DateField label={t('sharedEditor.deadline')} value={editTaskDeadline} onChange={setEditTaskDeadline} />
+                      {taskPriorityPicker(editTaskPriority, setEditTaskPriority)}
+                      {taskCategoryPicker(editTaskCategory, setEditTaskCategory)}
                       <PrimaryButton label={t('sharedEditor.saveChanges')} onPress={() => saveTaskEdit(task.id)} />
                     </>
                   ) : (
@@ -688,6 +728,8 @@ export default function SharedScheduleEditorScreen({
                       setEditTaskTitle(task.title);
                       setEditTaskDeadline(task.deadline);
                       setEditTaskTime(task.time || '19:00');
+                      setEditTaskPriority(task.priority);
+                      setEditTaskCategory(task.category);
                     }}
                     style={styles.editButton}
                     accessibilityLabel={t('sharedEditor.editTask')}>
@@ -1029,24 +1071,8 @@ export default function SharedScheduleEditorScreen({
         <DateField label={t('sharedEditor.deadlineDate')} value={taskDeadline} onChange={setTaskDeadline} />
         <TimeField label={t('sharedEditor.deadlineTime')} value={taskTime} onChange={setTaskTime} />
 
-        <Text style={[styles.formLabel, { color: theme.muted }]}>{t('schedule.colPriority')}</Text>
-        <View style={styles.chipRow}>
-          {PRIORITIES.map((p) => (
-            <TouchableOpacity
-              key={p}
-              style={[styles.miniButton, { backgroundColor: taskPriority === p ? theme.accentSolid : theme.chipBg }]}
-              onPress={() => setTaskPriority(p)}>
-              <Text style={[styles.miniText, { color: taskPriority === p ? theme.onAccent : theme.text }]}>
-                {p === 'tinggi' ? t('sharedEditor.priorityHigh') : priorityLabel(language, p)}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-        <Text style={[styles.formLabel, { color: theme.muted }]}>{t('schedule.category')}</Text>
-        {/* Chip kategori bawaan + kustom + tombol buat kategori (v2.1.8). */}
-        <View style={{ marginBottom: 16 }}>
-          <CategoryPicker value={taskCategory} onChange={setTaskCategory} />
-        </View>
+        {taskPriorityPicker(taskPriority, setTaskPriority)}
+        {taskCategoryPicker(taskCategory, setTaskCategory)}
         <PrimaryButton label={t('sharedEditor.saveTask')} onPress={submitTask} />
       </CenteredModal>
 
