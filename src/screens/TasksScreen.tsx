@@ -8,14 +8,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { ListChecks, Pencil, Plus, Search, Trash2, X } from 'lucide-react-native';
-import { CATEGORIES, PRIORITIES, useTheme, useZeitplan } from '../lib/store';
+import { PRIORITIES, useLanguage, useTheme, useZeitplan } from '../lib/store';
+import { priorityLabel } from '../lib/i18n';
 import { deadlineLabel } from '../lib/reminders';
 import { formatDateShort, todayKey } from '../lib/dates';
-import type { Category, Priority, Subtask, TaskItem } from '../types';
+import { categoryColor } from '../types';
+import type { Priority, Subtask, TaskItem } from '../types';
 import {
   FONT,
-  BLUE,
   Card,
   CategoryChip,
   CheckBox,
@@ -27,16 +29,27 @@ import {
   StrikeText,
   TAB_BAR_CLEARANCE,
 } from '../components/ui';
+import CategoryPicker from '../components/CategoryPicker';
 import { DateField, TimeField } from '../components/pickers';
 
 type Filter = 'semua' | 'belum' | 'selesai';
 
 const PRIORITY_WEIGHT: Record<Priority, number> = { tinggi: 0, sedang: 1, rendah: 2 };
 
+/** Nada pastel chip prioritas terpilih — selaras PriorityBadge di ui.tsx. */
+const PRIORITY_PASTEL: Record<Priority, 'pink' | 'yellow' | 'green'> = {
+  tinggi: 'pink',
+  sedang: 'yellow',
+  rendah: 'green',
+};
+
 export default function TasksScreen({
   filterRequest,
   onFilterRequestConsumed,
+  onScroll,
 }: {
+  /** Sinyal scroll ke Shell untuk navbar interaktif (menyusut saat scroll). */
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   /**
    * Permintaan filter dari luar (mis. kartu "tugas selesai" di Profil
    * membuka layar ini dengan filter 'selesai'). `nonce` berubah tiap
@@ -57,7 +70,8 @@ export default function TasksScreen({
 }) {
   const { state, toggleTask, addTask, updateTask, deleteTask, toggleSubtask, addSubtask, deleteSubtask } =
     useZeitplan();
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
+  const { t, language } = useLanguage();
   const [filter, setFilter] = useState<Filter>('semua');
 
   useEffect(() => {
@@ -80,7 +94,7 @@ export default function TasksScreen({
   const [title, setTitle] = useState('');
   const [project, setProject] = useState('');
   const [priority, setPriority] = useState<Priority>('sedang');
-  const [category, setCategory] = useState<Category>('Kerja');
+  const [category, setCategory] = useState<string>('Kerja');
   const [deadline, setDeadline] = useState(todayKey());
   const [time, setTime] = useState('19:00');
   const [subtasks, setSubtasks] = useState<string[]>([]);
@@ -108,7 +122,7 @@ export default function TasksScreen({
         if (a.done !== b.done) return a.done ? 1 : -1;
         const p = PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority];
         if (p !== 0) return p;
-        return a.time < b.time ? -1 : 1;
+        return a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
       }
       const ka = a.deadline + a.time;
       const kb = b.deadline + b.time;
@@ -132,17 +146,21 @@ export default function TasksScreen({
 
   const submitTask = () => {
     if (!title.trim()) {
-      Alert.alert('Judul belum diisi', 'Isi dulu judul tugasnya.');
+      Alert.alert(t('tasks.titleRequiredTitle'), t('tasks.titleRequiredMessage'));
       return;
     }
-    const checklist: Subtask[] = subtasks.map((label, i) => ({
+    const pendingSubtask = subtaskInput.trim();
+    const checklist: Subtask[] = [
+      ...subtasks,
+      ...(pendingSubtask ? [pendingSubtask] : []),
+    ].map((label, i) => ({
       id: `new-${Date.now()}-${i}`,
       label,
       done: false,
     }));
     addTask({
       title: title.trim(),
-      project: project.trim() || 'Umum',
+      project: project.trim() || t('tasks.generalProject'),
       category,
       deadline,
       time,
@@ -182,14 +200,18 @@ export default function TasksScreen({
   };
 
   return (
-    <ScrollView style={styles.root} showsVerticalScrollIndicator={false}>
-      <SectionTitle title="Tugas & proyek" subtitle="Deadline, prioritas, dan sub-checklist." />
+    <ScrollView
+      style={styles.root}
+      showsVerticalScrollIndicator={false}
+      onScroll={onScroll}
+      scrollEventThrottle={16}>
+      <SectionTitle title={t('tasks.title')} subtitle={t('tasks.subtitle')} />
 
       <View style={[styles.searchRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
-        <Search size={18} color={theme.muted} />
+        <Search size={20} color={theme.accent} strokeWidth={2.2} />
         <TextInput
           style={[styles.searchInput, { color: theme.text }]}
-          placeholder="Cari tugas atau proyek..."
+          placeholder={t('tasks.searchPlaceholder')}
           placeholderTextColor={theme.muted}
           value={query}
           onChangeText={setQuery}
@@ -203,22 +225,30 @@ export default function TasksScreen({
             style={[
               styles.filterButton,
               {
-                backgroundColor: filter === f ? BLUE : theme.card,
-                borderColor: filter === f ? BLUE : theme.border,
+                backgroundColor: filter === f ? theme.accentSolid : theme.chipBg,
+                borderColor: filter === f ? theme.accentSolid : theme.border,
               },
             ]}
             onPress={() => setFilter(f)}>
-            <Text style={[styles.filterText, { color: filter === f ? '#fff' : theme.text }]}>
-              {f === 'semua' ? 'Semua' : f === 'belum' ? 'Belum selesai' : 'Selesai'}
+            <Text
+              style={[
+                styles.filterText,
+                { color: filter === f ? theme.onAccent : theme.text },
+              ]}>
+              {f === 'semua'
+                ? t('tasks.filterAll')
+                : f === 'belum'
+                  ? t('tasks.filterPending')
+                  : t('common.done')}
             </Text>
           </TouchableOpacity>
         ))}
       </View>
 
-      <View style={{ marginTop: 14 }}>
+      <View style={{ marginTop: 16 }}>
         <PrimaryButton
-          label="Tambah tugas"
-          icon={<Plus size={18} color="#fff" />}
+          label={t('tasks.add')}
+          icon={<Plus size={18} color={theme.onAccent} />}
           onPress={() => {
             resetAddForm();
             setAddOpen(true);
@@ -228,25 +258,35 @@ export default function TasksScreen({
 
       {tasks.length === 0 ? (
         <EmptyState
-          icon={<ListChecks size={40} color={theme.muted} />}
-          title="Tidak ada tugas"
-          subtitle="Semua beres — atau tambah tugas baru."
+          icon={<ListChecks size={36} color={theme.accent} />}
+          title={t('tasks.emptyTitle')}
+          subtitle={t('tasks.emptySubtitle')}
         />
       ) : (
-        tasks.map((t) => {
-          const doneCount = t.checklist.filter((c) => c.done).length;
-          const editing = editingId === t.id;
-          const isToday = t.deadline === todayKey();
+        tasks.map((task) => {
+          const doneCount = task.checklist.filter((c) => c.done).length;
+          const editing = editingId === task.id;
+          const isToday = task.deadline === todayKey();
           return (
             <Card
-              key={t.id}
+              key={task.id}
               style={[
                 styles.taskCard,
-                { borderWidth: 1.5, elevation: 3, shadowColor: theme.shadow, shadowOffset: { height: 2, width: 0 }, shadowOpacity: 0.1, shadowRadius: 6 },
-                isToday ? { borderColor: BLUE } : undefined,
+                // Tugas hari ini ditandai border aksen tema (bukan biru
+                // tetap) supaya mengikuti warna tema terpilih.
+                isToday ? { borderColor: theme.accentSolid, borderWidth: 2 } : undefined,
               ]}>
+              {/* Strip aksen warna kategori di tepi kiri kartu bento;
+                  judul & deadline tetap di atas kartu solid agar terbaca. */}
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.categoryStrip,
+                  { backgroundColor: categoryColor(task.category, isDark, state.customCategories) },
+                ]}
+              />
               <View style={styles.taskRow}>
-                <CheckBox checked={t.done} onPress={() => toggleTask(t.id)} />
+                <CheckBox checked={task.done} onPress={() => toggleTask(task.id)} />
                 <View style={{ flex: 1 }}>
                   {editing ? (
                     <>
@@ -258,53 +298,65 @@ export default function TasksScreen({
                       {/* Jam deadline di atas tanggal (revisi v2.1.5,
                           permintaan arya): di layar ubah tugas tadinya
                           hanya ada pemilih tanggal, jam tidak bisa diubah. */}
-                      <TimeField label="Jam deadline" value={editTime} onChange={setEditTime} />
+                      <TimeField label={t('tasks.deadlineTimeLabel')} value={editTime} onChange={setEditTime} />
                       {/* Deadline diedit lewat pemilih tanggal (bukan
                           ketik manual YYYY-MM-DD yang rawan salah format
                           dan merusak urutan deadline). */}
-                      <DateField label="Deadline" value={editDeadline} onChange={setEditDeadline} />
-                      <PrimaryButton label="Simpan perubahan" onPress={() => saveEdit(t.id)} />
+                      <DateField label={t('tasks.deadlineLabel')} value={editDeadline} onChange={setEditDeadline} />
+                      <PrimaryButton label={t('tasks.saveChanges')} onPress={() => saveEdit(task.id)} />
                     </>
                   ) : (
                     <>
                       <StrikeText
-                        struck={t.done}
+                        struck={task.done}
                         style={[
                           styles.taskTitle,
-                          { color: t.done ? theme.muted : theme.text },
+                          { color: task.done ? theme.muted : theme.text },
                         ]}>
-                        {t.title}
+                        {task.title}
                       </StrikeText>
                       <Text style={[styles.taskMeta, { color: theme.muted }]}>
-                        {t.project} · {formatDateShort(t.deadline)} {t.time} · {deadlineLabel(t)}
-                        {isToday ? ' · Hari ini' : ''}
+                        {t('tasks.meta', {
+                          project: task.project,
+                          date: formatDateShort(task.deadline, language),
+                          time: task.time,
+                          deadline: deadlineLabel(task, language),
+                        })}
+                        {isToday ? ` · ${t('home.today')}` : ''}
                       </Text>
                       <View style={styles.badgeRow}>
-                        <CategoryChip category={t.category} />
-                        <PriorityBadge priority={t.priority} />
+                        <CategoryChip category={task.category} />
+                        <PriorityBadge priority={task.priority} />
                       </View>
                     </>
                   )}
                 </View>
                 {!editing ? (
                   <TouchableOpacity
-                    onPress={() => startEdit(t)}
-                    style={styles.editButton}
-                    accessibilityLabel="Ubah tugas">
+                    onPress={() => startEdit(task)}
+                    style={[styles.editButton, { backgroundColor: theme.chipBg }]}
+                    accessibilityLabel={t('tasks.editLabel')}>
                     <Pencil size={16} color={theme.accent} />
-                    <Text style={[styles.edit, { color: theme.accent }]}>Ubah</Text>
+                    <Text style={[styles.edit, { color: theme.accent }]}>{t('common.edit')}</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
 
-              {t.checklist.length > 0 ? (
-                <View style={[styles.checklist, { borderTopColor: theme.border }]}>
-                  {t.checklist.map((c) => (
+              {task.checklist.length > 0 ? (
+                <View
+                  style={[
+                    styles.checklist,
+                    {
+                      backgroundColor: theme.chipBg,
+                      borderLeftColor: categoryColor(task.category, isDark, state.customCategories),
+                    },
+                  ]}>
+                  {task.checklist.map((c) => (
                     <View key={c.id} style={styles.subtask}>
                       <CheckBox
                         checked={c.done}
                         size={20}
-                        onPress={() => toggleSubtask(t.id, c.id)}
+                        onPress={() => toggleSubtask(task.id, c.id)}
                       />
                       {/* Pembungkus flex:1 supaya garis coret (StrikeText)
                           hanya sepanjang teks, sementara tombol hapus (X)
@@ -324,57 +376,70 @@ export default function TasksScreen({
                           tugas tidak bisa dihapus — hanya di pop-up tambah
                           tugas yang ada tombol hapusnya. */}
                       <TouchableOpacity
-                        onPress={() => deleteSubtask(t.id, c.id)}
+                        onPress={() => deleteSubtask(task.id, c.id)}
                         hitSlop={8}
-                        accessibilityLabel={`Hapus sub-tugas ${c.label}`}>
+                        accessibilityLabel={t('tasks.deleteSubtaskLabel', { label: c.label })}>
                         <X size={16} color={theme.danger} />
                       </TouchableOpacity>
                     </View>
                   ))}
+                  <View style={[styles.subtaskTrack, { backgroundColor: theme.track }]}>
+                    <View
+                      style={[
+                        styles.subtaskFill,
+                        {
+                          width: `${Math.round((doneCount / task.checklist.length) * 100)}%`,
+                          backgroundColor: theme.success,
+                        },
+                      ]}
+                    />
+                  </View>
                   <Text style={[styles.subtaskCount, { color: theme.muted }]}>
-                    {doneCount}/{t.checklist.length} sub-tugas selesai
+                    {t('tasks.subtaskProgress', { done: doneCount, total: task.checklist.length })}
                   </Text>
                 </View>
               ) : null}
 
-              <View style={styles.subtaskAdd}>
+              <View style={[styles.subtaskAdd, styles.subtaskAddCard]}>
                 <TextInput
                   style={[styles.input, styles.subtaskInput, inputStyle]}
-                  placeholder="+ Tambah sub-tugas"
+                  placeholder={t('tasks.addSubtaskPlaceholder')}
                   placeholderTextColor={theme.muted}
-                  value={subtaskDrafts[t.id] ?? ''}
-                  onChangeText={(v) => setSubtaskDrafts((s) => ({ ...s, [t.id]: v }))}
+                  value={subtaskDrafts[task.id] ?? ''}
+                  onChangeText={(v) => setSubtaskDrafts((s) => ({ ...s, [task.id]: v }))}
                 />
                 <TouchableOpacity
-                  style={styles.subtaskButton}
+                  style={[styles.subtaskButton, { backgroundColor: theme.accentSolid }]}
                   onPress={() => {
-                    const label = (subtaskDrafts[t.id] ?? '').trim();
+                    const label = (subtaskDrafts[task.id] ?? '').trim();
                     if (!label) return;
-                    addSubtask(t.id, label);
-                    setSubtaskDrafts((s) => ({ ...s, [t.id]: '' }));
+                    addSubtask(task.id, label);
+                    setSubtaskDrafts((s) => ({ ...s, [task.id]: '' }));
                   }}>
-                  <Text style={styles.subtaskButtonText}>Tambah</Text>
+                  <Text style={[styles.subtaskButtonText, { color: theme.onAccent }]}>
+                    {t('common.add')}
+                  </Text>
                 </TouchableOpacity>
               </View>
 
               <TouchableOpacity
-                style={styles.deleteButton}
+                style={[styles.deleteButton, { backgroundColor: theme.chipBg }]}
                 onPress={() =>
                   Alert.alert(
-                    'Hapus tugas ini?',
-                    `"${t.title}" akan dihapus permanen.`,
+                    t('tasks.deleteTitle'),
+                    t('tasks.deleteMessage', { title: task.title }),
                     [
-                      { text: 'Batal', style: 'cancel' },
+                      { text: t('common.cancel'), style: 'cancel' },
                       {
-                        text: 'Ya, hapus',
+                        text: t('tasks.deleteConfirm'),
                         style: 'destructive',
-                        onPress: () => deleteTask(t.id),
+                        onPress: () => deleteTask(task.id),
                       },
                     ],
                   )
                 }>
                 <Trash2 size={14} color={theme.danger} />
-                <Text style={[styles.deleteText, { color: theme.danger }]}>Hapus tugas</Text>
+                <Text style={[styles.deleteText, { color: theme.danger }]}>{t('tasks.delete')}</Text>
               </TouchableOpacity>
             </Card>
           );
@@ -386,24 +451,26 @@ export default function TasksScreen({
 
       {/* Pop-up tambah tugas */}
       <CenteredModal visible={addOpen} onClose={() => setAddOpen(false)}>
-        <Text style={[styles.modalTitle, { color: theme.text }]}>Tambah tugas</Text>
+        <Text style={[styles.modalTitle, { color: theme.text }]}>{t('tasks.add')}</Text>
         <TextInput
           style={[styles.input, inputStyle]}
-          placeholder="Judul tugas, contoh: Proposal klien"
+          placeholder={t('tasks.titlePlaceholder')}
           placeholderTextColor={theme.muted}
           value={title}
           onChangeText={setTitle}
         />
         <TextInput
           style={[styles.input, inputStyle]}
-          placeholder="Proyek (opsional)"
+          placeholder={t('tasks.projectPlaceholder')}
           placeholderTextColor={theme.muted}
           value={project}
           onChangeText={setProject}
         />
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Sub-tugas</Text>
+        <Text style={[styles.formLabel, { color: theme.text }]}>{t('tasks.subtasks')}</Text>
         {subtasks.map((s, i) => (
-          <View key={`${i}-${s}`} style={styles.subtaskChip}>
+          <View
+            key={`${i}-${s}`}
+            style={[styles.subtaskChip, { backgroundColor: theme.chipBg }]}>
             <Text style={[styles.subtaskChipText, { color: theme.text }]}>{s}</Text>
             <TouchableOpacity onPress={() => setSubtasks(subtasks.filter((_, j) => j !== i))}>
               <X size={16} color={theme.danger} />
@@ -413,7 +480,7 @@ export default function TasksScreen({
         <View style={styles.subtaskAdd}>
           <TextInput
             style={[styles.input, styles.subtaskInput, inputStyle]}
-            placeholder="+ Tambah sub-tugas"
+            placeholder={t('tasks.addSubtaskPlaceholder')}
             placeholderTextColor={theme.muted}
             value={subtaskInput}
             onChangeText={setSubtaskInput}
@@ -425,45 +492,55 @@ export default function TasksScreen({
             }}
           />
           <TouchableOpacity
-            style={styles.subtaskButton}
+            style={[styles.subtaskButton, { backgroundColor: theme.accentSolid }]}
             onPress={() => {
               const label = subtaskInput.trim();
               if (!label) return;
               setSubtasks([...subtasks, label]);
               setSubtaskInput('');
             }}>
-            <Text style={styles.subtaskButtonText}>Tambah</Text>
+            <Text style={[styles.subtaskButtonText, { color: theme.onAccent }]}>{t('common.add')}</Text>
           </TouchableOpacity>
         </View>
 
-        <DateField label="Hari / tanggal deadline" value={deadline} onChange={setDeadline} />
-        <TimeField label="Jam deadline" value={time} onChange={setTime} />
+        {/* Jam deadline di atas tanggal deadline — sama seperti form
+            ubah tugas di kartu. */}
+        <TimeField label={t('tasks.deadlineTimeLabel')} value={time} onChange={setTime} />
+        <DateField label={t('tasks.deadlineDateLabel')} value={deadline} onChange={setDeadline} />
 
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Prioritas</Text>
+        <Text style={[styles.formLabel, { color: theme.text }]}>{t('tasks.priority')}</Text>
         <View style={styles.chipRow}>
-          {PRIORITIES.map((p) => (
-            <TouchableOpacity
-              key={p}
-              style={[styles.miniButton, { backgroundColor: priority === p ? BLUE : theme.chipBg }]}
-              onPress={() => setPriority(p)}>
-              <Text style={[styles.miniText, { color: priority === p ? '#fff' : theme.text }]}>
-                {p === 'tinggi' ? 'Prioritas tinggi' : p === 'sedang' ? 'Sedang' : 'Rendah'}
-              </Text>
-            </TouchableOpacity>
-          ))}
+          {PRIORITIES.map((p) => {
+            const pastel = theme.pastel[PRIORITY_PASTEL[p]];
+            const selected = priority === p;
+            return (
+              <TouchableOpacity
+                key={p}
+                style={[
+                  styles.miniButton,
+                  {
+                    backgroundColor: selected ? pastel.bg : theme.chipBg,
+                    borderColor: selected ? pastel.text : 'transparent',
+                  },
+                ]}
+                onPress={() => setPriority(p)}>
+                <Text
+                  style={[
+                    styles.miniText,
+                    { color: selected ? pastel.text : theme.muted },
+                  ]}>
+                  {p === 'tinggi' ? t('tasks.priorityHigh') : priorityLabel(language, p)}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Kategori</Text>
-        <View style={styles.chipRow}>
-          {CATEGORIES.map((c) => (
-            <TouchableOpacity
-              key={c}
-              style={[styles.miniButton, { backgroundColor: category === c ? BLUE : theme.chipBg }]}
-              onPress={() => setCategory(c)}>
-              <Text style={[styles.miniText, { color: category === c ? '#fff' : theme.text }]}>{c}</Text>
-            </TouchableOpacity>
-          ))}
+        <Text style={[styles.formLabel, { color: theme.text }]}>{t('tasks.category')}</Text>
+        {/* Chip kategori bawaan + kustom + tombol buat kategori (v2.1.8). */}
+        <View style={{ marginBottom: 16 }}>
+          <CategoryPicker value={category} onChange={setCategory} />
         </View>
-        <PrimaryButton label="Simpan tugas" onPress={submitTask} />
+        <PrimaryButton label={t('tasks.save')} onPress={submitTask} />
       </CenteredModal>
     </ScrollView>
   );
@@ -473,67 +550,123 @@ const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 16 },
   searchRow: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 18,
     borderWidth: 1,
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 10,
-    paddingHorizontal: 12,
+    marginBottom: 12,
+    paddingHorizontal: 14,
     paddingVertical: 4,
   },
-  searchInput: { flex: 1, paddingVertical: 8 },
-  filterRow: { flexDirection: 'row', gap: 8 },
+  searchInput: { flex: 1, fontFamily: FONT.regular, fontSize: 15, paddingVertical: 10 },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   filterButton: {
     borderRadius: 999,
     borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  filterText: { fontFamily: FONT.extraBold, fontSize: 13 },
+  input: {
+    borderRadius: 16,
+    borderWidth: 1,
+    fontFamily: FONT.regular,
+    fontSize: 15,
+    marginBottom: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  miniButton: {
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1.5,
+    flexDirection: 'row',
+    gap: 6,
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
-  filterText: { fontFamily: FONT.bold },
-  input: {
-    borderRadius: 10,
-    borderWidth: 1,
-    marginBottom: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+  miniDot: { borderRadius: 4, height: 8, width: 8 },
+  miniText: { fontSize: 13, fontFamily: FONT.bold },
+  formLabel: { fontFamily: FONT.extraBold, fontSize: 13, marginBottom: 8, marginTop: 4 },
+  modalTitle: {
+    fontSize: 20,
+    fontFamily: FONT.extraBold,
+    letterSpacing: -0.3,
+    marginBottom: 16,
   },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  miniButton: {
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  miniText: { fontSize: 12, fontFamily: FONT.bold },
-  formLabel: { fontFamily: FONT.bold, fontSize: 12, marginBottom: 6 },
-  modalTitle: { fontSize: 17, fontFamily: FONT.bold, marginBottom: 12 },
   subtaskChip: {
     alignItems: 'center',
+    borderRadius: 14,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingHorizontal: 4,
-    paddingVertical: 5,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   subtaskChipText: { fontFamily: FONT.regular, fontSize: 13 },
-  taskCard: { marginTop: 12, padding: 14 },
+  taskCard: { marginTop: 12, padding: 16, paddingLeft: 22 },
+  categoryStrip: {
+    borderRadius: 999,
+    bottom: 20,
+    left: 0,
+    position: 'absolute',
+    top: 20,
+    width: 5,
+  },
   taskRow: { alignItems: 'flex-start', flexDirection: 'row' },
-  taskTitle: { fontSize: 15, fontFamily: FONT.bold },
-  taskMeta: { fontFamily: FONT.regular, fontSize: 12, marginTop: 2 },
-  badgeRow: { flexDirection: 'row', gap: 8, marginTop: 8 },
-  editButton: { alignItems: 'center', flexDirection: 'row', gap: 3, paddingHorizontal: 4 },
+  taskTitle: { fontSize: 16, fontFamily: FONT.extraBold, letterSpacing: -0.2 },
+  taskMeta: { fontFamily: FONT.regular, fontSize: 12, lineHeight: 17, marginTop: 4 },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  editButton: {
+    alignItems: 'center',
+    borderRadius: 999,
+    flexDirection: 'row',
+    gap: 4,
+    marginLeft: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
   edit: { fontSize: 13, fontFamily: FONT.bold },
-  checklist: { borderTopWidth: 1, marginTop: 12, paddingTop: 8 },
-  subtask: { alignItems: 'center', flexDirection: 'row', paddingVertical: 4 },
-  subtaskLabel: { fontFamily: FONT.regular, fontSize: 13, marginLeft: 2 },
-  subtaskCount: { fontFamily: FONT.regular, fontSize: 11, marginTop: 4 },
-  subtaskAdd: { alignItems: 'center', flexDirection: 'row', gap: 8, marginTop: 10 },
+  // Panel sub-tugas terindentasi sejajar judul tugas (checkbox 26 +
+  // margin 12), dengan garis penanda pastel kategori di tepi kiri.
+  checklist: {
+    borderLeftWidth: 4,
+    borderRadius: 18,
+    marginLeft: 38,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  subtask: { alignItems: 'center', flexDirection: 'row', paddingVertical: 6 },
+  subtaskLabel: { fontFamily: FONT.regular, fontSize: 13 },
+  subtaskTrack: {
+    borderRadius: 999,
+    height: 8,
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  subtaskFill: { borderRadius: 999, height: 8 },
+  subtaskCount: { fontFamily: FONT.regular, fontSize: 11, marginTop: 8 },
+  subtaskAdd: { alignItems: 'center', flexDirection: 'row', gap: 8, marginTop: 12 },
+  subtaskAddCard: { marginLeft: 38 },
   subtaskInput: { flex: 1, marginBottom: 0 },
   subtaskButton: {
-    backgroundColor: BLUE,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  subtaskButtonText: { color: '#fff', fontFamily: FONT.bold },
-  deleteButton: { alignItems: 'center', flexDirection: 'row', gap: 4, marginTop: 12 },
+  subtaskButtonText: { fontFamily: FONT.extraBold, fontSize: 13 },
+  deleteButton: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    flexDirection: 'row',
+    gap: 4,
+    marginLeft: 38,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
   deleteText: { fontSize: 12, fontFamily: FONT.bold },
 });
