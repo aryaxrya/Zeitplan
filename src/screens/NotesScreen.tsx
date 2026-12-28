@@ -22,7 +22,6 @@ import {
   Plus,
   RotateCcw,
   Search,
-  Tag,
   Trash2,
   X,
 } from 'lucide-react-native';
@@ -702,37 +701,6 @@ export default function NotesScreen({
     </TouchableOpacity>
   );
 
-  /** Pill halaman (Semua / Terkunci / Sampah): pastel, aktif = aksen.
-   *  Handler-nya persis handler drawer yang sama (termasuk pola untuk
-   *  halaman terkunci) — ini hanya penyajian visual tambahan. */
-  const pagePill = (
-    label: string,
-    tone: Exclude<PastelTone, 'accent'>,
-    active: boolean,
-    onPress: () => void,
-  ) => (
-    <TouchableOpacity
-      style={[
-        styles.pagePill,
-        {
-          backgroundColor: active ? theme.accentSolid : theme.pastel[tone].bg,
-          shadowColor: theme.shadow,
-        },
-      ]}
-      onPress={onPress}
-      activeOpacity={0.85}
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}>
-      <Text
-        style={[
-          styles.pagePillText,
-          { color: active ? theme.onAccent : theme.pastel[tone].text },
-        ]}>
-        {label}
-      </Text>
-    </TouchableOpacity>
-  );
-
   return (
     <View style={styles.root}>
       <ScrollView
@@ -768,13 +736,6 @@ export default function NotesScreen({
             </View>
           }
         />
-
-        {/* Pill halaman: Semua / Catatan terkunci / Sampah. */}
-        <View style={styles.pagePillRow}>
-          {pagePill(t('notes.all'), 'blue', view === 'list', goToList)}
-          {pagePill(t('notes.lockedTitle'), 'purple', view === 'locked', goToLockedPage)}
-          {pagePill(t('notes.trashPill'), 'pink', view === 'trash', goToTrash)}
-        </View>
 
         {view === 'trash' ? (
           <>
@@ -882,6 +843,43 @@ export default function NotesScreen({
               ) : null}
             </View>
 
+
+            {/* Chip filter topik (dikembalikan v3.0.0 atas permintaan
+                arya): di bawah bar pencarian seperti sebelum v2.1.9.
+                Akses Semua/Terkunci/Sampah lewat sidebar saja. */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.topicChipRow}
+              contentContainerStyle={styles.topicChipRowContent}>
+              {topics.map((topicName) => {
+                const active = topicFilter === topicName;
+                const pastel = theme.pastel[toneForId(topicName)];
+                return (
+                  <TouchableOpacity
+                    key={topicName}
+                    style={[
+                      styles.topicFilterChip,
+                      {
+                        backgroundColor: active ? theme.accentSolid : pastel.bg,
+                        shadowColor: theme.shadow,
+                      },
+                    ]}
+                    onPress={() => setTopicFilter(topicName)}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}>
+                    <Text
+                      style={[
+                        styles.topicFilterChipText,
+                        { color: active ? theme.onAccent : pastel.text },
+                      ]}>
+                      {topicName === 'Semua' ? t('notes.all') : topicLabel(topicName)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
 
             <View style={{ marginTop: 12 }}>
               <PrimaryButton
@@ -1014,28 +1012,6 @@ export default function NotesScreen({
               goToTrash,
               trashNotes.length > 0 ? String(trashNotes.length) : undefined,
             )}
-            {/* Filter topik (v2.1.9): baris chip topik di atas bar
-                pencarian dihapus atas permintaan arya; filternya
-                pindah ke sidebar ini. */}
-            <Text style={[styles.drawerSectionTitle, { color: theme.muted }]}>
-              {t('notes.topicsTitle')}
-            </Text>
-            <ScrollView showsVerticalScrollIndicator={false} style={styles.drawerTopics}>
-              {topics.map((topicName) => (
-                <React.Fragment key={topicName}>
-                  {drawerItem(
-                  topicName === 'Semua' ? t('notes.all') : topicLabel(topicName),
-                  Tag,
-                  toneForId(topicName),
-                  view === 'list' && topicFilter === topicName,
-                  () => {
-                    setTopicFilter(topicName);
-                    goToList();
-                  },
-                  )}
-                </React.Fragment>
-              ))}
-            </ScrollView>
             <Text style={[styles.drawerHint, { color: theme.muted }]}>
               {t('notes.drawerHint')}
             </Text>
@@ -1198,22 +1174,22 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     width: 44,
   },
-  /** Pill halaman Semua / Catatan terkunci / Sampah. */
-  pagePillRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
-  pagePill: {
+  /** Chip filter topik di bawah bar pencarian. */
+  topicChipRow: { marginBottom: 4 },
+  topicChipRowContent: { gap: 8, paddingVertical: 4 },
+  topicFilterChip: {
     alignItems: 'center',
     borderRadius: 999,
     elevation: 2,
-    flex: 1,
     justifyContent: 'center',
     minHeight: 42,
-    paddingHorizontal: 8,
+    paddingHorizontal: 20,
     paddingVertical: 10,
     shadowOffset: { height: 3, width: 0 },
     shadowOpacity: 0.08,
     shadowRadius: 10,
   },
-  pagePillText: { fontFamily: FONT.bold, fontSize: 12, textAlign: 'center' },
+  topicFilterChipText: { fontFamily: FONT.bold, fontSize: 13 },
   searchBox: {
     alignItems: 'center',
     borderRadius: 999,
@@ -1379,15 +1355,6 @@ const styles = StyleSheet.create({
   },
   drawerBadgeText: { fontSize: 12, fontFamily: FONT.extraBold, textAlign: 'center' },
   drawerHint: { fontFamily: FONT.regular, fontSize: 12, marginTop: 16 },
-  drawerSectionTitle: {
-    fontFamily: FONT.extraBold,
-    fontSize: 12,
-    letterSpacing: 0.6,
-    marginBottom: 8,
-    marginTop: 14,
-    textTransform: 'uppercase',
-  },
-  drawerTopics: { flexShrink: 1 },
   /** Pop-up pemulihan pola (Ambil kata sandi / Pilih pertanyaan). */
   modalTitle: {
     fontSize: 19,
