@@ -24,6 +24,8 @@
  */
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
+import { translate } from './i18n';
+import type { Language } from './i18n';
 
 export type SaveImageResult =
   | { ok: true }
@@ -36,10 +38,10 @@ export type SaveImageResult =
     };
 
 /** Pesan error asli yang dipangkas supaya muat di alert. */
-export function errorMessage(err: unknown): string {
+export function errorMessage(err: unknown, language: Language = 'id'): string {
   const msg = err instanceof Error ? err.message : String(err ?? '');
   const clean = msg.trim();
-  if (!clean) return 'Kesalahan tidak diketahui.';
+  if (!clean) return translate(language, 'errors.unknown');
   return clean.length > 140 ? `${clean.slice(0, 137)}…` : clean;
 }
 
@@ -59,20 +61,24 @@ export function isNativeModuleMissingError(err: unknown): boolean {
  * Meminta izin dulu; bila izin ditolak, kembalikan reason 'permission'
  * (pemanggil menampilkan penjelasan izin, bukan "gagal").
  */
-export async function saveImageToGallery(uri: string): Promise<SaveImageResult> {
+export async function saveImageToGallery(
+  uri: string,
+  language: Language = 'id',
+): Promise<SaveImageResult> {
   try {
-    const perm = await MediaLibrary.requestPermissionsAsync();
+    // Simpan gambar sendiri hanya butuh akses tulis foto, bukan baca galeri.
+    const perm = await MediaLibrary.requestPermissionsAsync(true, ['photo']);
     if (perm.status !== 'granted') {
       return { ok: false, reason: 'permission' };
     }
   } catch (err) {
-    return { ok: false, reason: 'unavailable', error: errorMessage(err) };
+    return { ok: false, reason: 'unavailable', error: errorMessage(err, language) };
   }
   try {
     await MediaLibrary.saveToLibraryAsync(uri);
     return { ok: true };
   } catch (err) {
-    return { ok: false, reason: 'error', error: errorMessage(err) };
+    return { ok: false, reason: 'error', error: errorMessage(err, language) };
   }
 }
 
@@ -83,14 +89,15 @@ export async function saveImageToGallery(uri: string): Promise<SaveImageResult> 
 export async function shareImage(
   uri: string,
   dialogTitle: string,
+  language: Language = 'id',
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     if (!(await Sharing.isAvailableAsync())) {
-      return { ok: false, error: 'Berbagi tidak tersedia di HP ini.' };
+      return { ok: false, error: translate(language, 'errors.sharingUnavailable') };
     }
     await Sharing.shareAsync(uri, { dialogTitle, mimeType: 'image/png' });
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: errorMessage(err) };
+    return { ok: false, error: errorMessage(err, language) };
   }
 }
