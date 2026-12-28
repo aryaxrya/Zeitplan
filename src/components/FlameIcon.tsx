@@ -10,7 +10,7 @@ import type { Language, TranslationKey } from '../lib/i18n';
  *   Minggu 1 (hari 1–7)   : Kuning keemasan
  *   Minggu 2 (hari 8–14)  : Oranye menyala
  *   Minggu 3 (hari 15–21) : Merah membara
- *   Minggu 4 (hari 22–28) : Inferno berkobar-kobar
+ *   Minggu 4 (hari 22–28) : Inferno ungu menyala (v2.1.9)
  * Di atas 28 hari tetap di tahap Inferno (maksimum). Streak 0 =
  * tahap 0 ("Belum menyala", api redup kebiruan).
  *
@@ -97,10 +97,10 @@ export const FLAME_STAGES: FlameStage[] = [
     stage: 4,
     week: 4,
     name: 'Api Inferno',
-    desc: 'Inferno berkobar-kobar — tahap tertinggi.',
+    desc: 'Inferno ungu menyala — tahap tertinggi.',
     dayRange: 'Hari 22–28+',
-    colors: ['#FEF08A', '#F97316', '#7F1D1D'],
-    innerColor: '#FFFBEB',
+    colors: ['#F0ABFC', '#A855F7', '#6D28D9'],
+    innerColor: '#FAE8FF',
     sizeScale: 1.45,
     flickerDuration: 420,
     flickerAmplitude: 0.09,
@@ -292,79 +292,96 @@ export function FlameIcon({ streak, size }: { streak: number; size: number }) {
     gradientIdRef.current = `flameGrad${nextGradientId}`;
   }
   const gradientId = gradientIdRef.current;
+
+  // Tiga fase animasi yang TIDAK serempak (v2.1.9, menyerupai api
+  // streak TikTok): denyut utama, goyangan lidah api samping, dan
+  // napas inti api — durasinya berbeda-beda sehingga gerakannya
+  // terasa organik, bukan kaku berdenyut satu pola. Semua hanya
+  // transform/opacity native driver, berporos di pangkal api.
   const flicker = useRef(new Animated.Value(0)).current;
+  const swayPhase = useRef(new Animated.Value(0)).current;
+  const breathe = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    const anim = Animated.loop(
-      Animated.sequence([
-        Animated.timing(flicker, {
-          toValue: 1,
-          duration: stage.flickerDuration,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-        Animated.timing(flicker, {
-          toValue: 0,
-          duration: stage.flickerDuration,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    anim.start();
-    return () => anim.stop();
-  }, [flicker, stage.flickerDuration]);
+    const loop = (value: Animated.Value, duration: number) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(value, {
+            toValue: 1,
+            duration,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.timing(value, {
+            toValue: 0,
+            duration,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+        ]),
+      );
+    const anims = [
+      loop(flicker, stage.flickerDuration),
+      loop(swayPhase, Math.round(stage.flickerDuration * 1.7)),
+      loop(breathe, Math.round(stage.flickerDuration * 2.3)),
+    ];
+    anims.forEach((a) => a.start());
+    return () => anims.forEach((a) => a.stop());
+  }, [flicker, swayPhase, breathe, stage.flickerDuration]);
 
-  // Api meregang ke atas lebih besar daripada ke samping (seperti api
-  // asli), plus goyangan kecil kiri-kanan.
-  const scaleY = flicker.interpolate({
+  const amp = stage.flickerAmplitude;
+  // Api utama: meregang ke atas dari pangkal + ujung menari kiri-kanan.
+  const mainScaleY = flicker.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1 + stage.flickerAmplitude * 1.5],
+    outputRange: [1, 1 + amp * 1.7],
   });
-  const scaleX = flicker.interpolate({
+  const mainScaleX = flicker.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1 + stage.flickerAmplitude * 0.7],
+    outputRange: [1 + amp * 0.5, 1 - amp * 0.3],
   });
-  const sway = flicker.interpolate({ inputRange: [0, 1], outputRange: [-2.5, 2.5] });
-  const opacity = flicker.interpolate({
+  const mainRotate = swayPhase.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.9, 1],
+    outputRange: ['-2.4deg', '2.4deg'],
   });
-  const glowOpacity = flicker.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] });
-  const glowScale = flicker.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1.06] });
+  const mainSway = swayPhase.interpolate({ inputRange: [0, 1], outputRange: [-1.6, 1.6] });
+  // Lidah api samping: fase berlawanan dengan api utama.
+  const leftRotate = flicker.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['-15deg', '-7deg'],
+  });
+  const rightRotate = flicker.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['7deg', '15deg'],
+  });
+  const sideScaleY = breathe.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1 + amp * 1.2, 0.94],
+  });
+  // Inti api: berdenyut pelan, membesar saat api utama menyusut.
+  const coreScale = breathe.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.92, 1.08],
+  });
+  const coreOpacity = breathe.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
+  const glowOpacity = flicker.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] });
+  const glowScale = breathe.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1.08] });
 
   const finalSize = Math.round(size * stage.sizeScale);
   const effects = size >= 48 && stage.stage > 0;
-  const emberCount = EMBERS_PER_STAGE[stage.stage] ?? 0;
+  const emberCount = Math.min(
+    EMBERS_PER_STAGE[stage.stage] ?? 0,
+    effects ? 10 : size >= 40 ? 4 : 0,
+  );
   const emberDuration = Math.max(1200, 2400 - stage.stage * 250);
   // Wadah lebih besar dari api supaya glow + percikan punya ruang.
   const container = effects ? Math.round(finalSize * 1.35) : finalSize;
-
-  if (!effects) {
-    return (
-      <Animated.View style={{ opacity, transform: [{ translateX: sway }, { scaleX }, { scaleY }] }}>
-        <Svg width={finalSize} height={finalSize} viewBox="0 0 24 24">
-          <Defs>
-            <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={stage.colors[0]} />
-              <Stop offset="55%" stopColor={stage.colors[1]} />
-              <Stop offset="100%" stopColor={stage.colors[2]} />
-            </LinearGradient>
-            <LinearGradient id={`${gradientId}-inner`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={stage.innerColor} />
-              <Stop offset="100%" stopColor={stage.colors[0]} />
-            </LinearGradient>
-          </Defs>
-          <Path d={FLAME_PATH} fill={`url(#${gradientId})`} />
-          {/* Lidah api dalam: api yang sama diperkecil ~55% di tengah,
-              bergradasi dari warna dalam ke warna tengah tahap. */}
-          <G transform="translate(4.7, 5.2) scale(0.55)">
-            <Path d={FLAME_PATH} fill={`url(#${gradientId}-inner)`} opacity={0.95} />
-          </G>
-        </Svg>
-      </Animated.View>
-    );
-  }
+  const flameBox = {
+    position: 'absolute' as const,
+    width: finalSize,
+    height: finalSize,
+    left: (container - finalSize) / 2,
+    bottom: effects ? container * 0.1 : 0,
+  };
 
   return (
     <View
@@ -374,38 +391,85 @@ export function FlameIcon({ streak, size }: { streak: number; size: number }) {
         alignItems: 'center',
         justifyContent: 'center',
       }}>
-      {/* Cahaya membara di belakang api (radial gradient, berdenyut). */}
+      {/* Cahaya membara di belakang api (radial gradient, berdenyut).
+          Inferno ungu: glow-nya ungu menyala mengikuti warna tahap. */}
+      {stage.stage > 0 ? (
+        <Animated.View
+          style={{
+            position: 'absolute',
+            width: container,
+            height: container,
+            opacity: glowOpacity,
+            transform: [{ scale: glowScale }],
+          }}>
+          <Svg width={container} height={container} viewBox={`0 0 ${container} ${container}`}>
+            <Defs>
+              <RadialGradient id={`${gradientId}-glow`} cx="50%" cy="58%" r="55%">
+                <Stop offset="0%" stopColor={stage.colors[1]} stopOpacity={effects ? 0.55 : 0.38} />
+                <Stop offset="60%" stopColor={stage.colors[1]} stopOpacity={0.16} />
+                <Stop offset="100%" stopColor={stage.colors[1]} stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
+            <Circle
+              cx={container / 2}
+              cy={container * 0.58}
+              r={container * 0.5}
+              fill={`url(#${gradientId}-glow)`}
+            />
+          </Svg>
+        </Animated.View>
+      ) : null}
+
+      {/* Lidah api samping kiri-kanan (di belakang api utama). */}
+      {stage.stage > 0 ? (
+        <>
+          <Animated.View
+            style={{
+              ...flameBox,
+              opacity: 0.75,
+              transformOrigin: '50% 92%',
+              transform: [
+                { translateX: -finalSize * 0.16 },
+                { rotate: leftRotate },
+                { scaleY: sideScaleY },
+                { scale: 0.62 },
+              ],
+            }}>
+            <Svg width={finalSize} height={finalSize} viewBox="0 0 24 24">
+              <Path d={FLAME_PATH} fill={stage.colors[1]} />
+            </Svg>
+          </Animated.View>
+          <Animated.View
+            style={{
+              ...flameBox,
+              opacity: 0.75,
+              transformOrigin: '50% 92%',
+              transform: [
+                { translateX: finalSize * 0.16 },
+                { rotate: rightRotate },
+                { scaleY: sideScaleY },
+                { scale: 0.62 },
+              ],
+            }}>
+            <Svg width={finalSize} height={finalSize} viewBox="0 0 24 24">
+              <Path d={FLAME_PATH} fill={stage.colors[1]} />
+            </Svg>
+          </Animated.View>
+        </>
+      ) : null}
+
+      {/* Api utama bergradasi. */}
       <Animated.View
         style={{
-          position: 'absolute',
-          width: container,
-          height: container,
-          opacity: glowOpacity,
-          transform: [{ scale: glowScale }],
+          ...flameBox,
+          transformOrigin: '50% 92%',
+          transform: [
+            { translateX: mainSway },
+            { rotate: mainRotate },
+            { scaleX: mainScaleX },
+            { scaleY: mainScaleY },
+          ],
         }}>
-        <Svg width={container} height={container} viewBox={`0 0 ${container} ${container}`}>
-          <Defs>
-            <RadialGradient
-              id={`${gradientId}-glow`}
-              cx="50%"
-              cy="58%"
-              r="55%">
-              <Stop offset="0%" stopColor={stage.colors[1]} stopOpacity={0.55} />
-              <Stop offset="60%" stopColor={stage.colors[1]} stopOpacity={0.18} />
-              <Stop offset="100%" stopColor={stage.colors[1]} stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
-          <Circle
-            cx={container / 2}
-            cy={container * 0.58}
-            r={container * 0.5}
-            fill={`url(#${gradientId}-glow)`}
-          />
-        </Svg>
-      </Animated.View>
-
-      {/* Api utama. */}
-      <Animated.View style={{ opacity, transform: [{ translateX: sway }, { scaleX }, { scaleY }] }}>
         <Svg width={finalSize} height={finalSize} viewBox="0 0 24 24">
           <Defs>
             <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -413,19 +477,33 @@ export function FlameIcon({ streak, size }: { streak: number; size: number }) {
               <Stop offset="55%" stopColor={stage.colors[1]} />
               <Stop offset="100%" stopColor={stage.colors[2]} />
             </LinearGradient>
+          </Defs>
+          <Path d={FLAME_PATH} fill={`url(#${gradientId})`} />
+        </Svg>
+      </Animated.View>
+
+      {/* Inti api terang di tengah, berdenyut berlawanan fase. */}
+      <Animated.View
+        style={{
+          ...flameBox,
+          opacity: coreOpacity,
+          transformOrigin: '50% 92%',
+          transform: [{ scale: coreScale }],
+        }}>
+        <Svg width={finalSize} height={finalSize} viewBox="0 0 24 24">
+          <Defs>
             <LinearGradient id={`${gradientId}-inner`} x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0%" stopColor={stage.innerColor} />
               <Stop offset="100%" stopColor={stage.colors[0]} />
             </LinearGradient>
           </Defs>
-          <Path d={FLAME_PATH} fill={`url(#${gradientId})`} />
           <G transform="translate(4.7, 5.2) scale(0.55)">
             <Path d={FLAME_PATH} fill={`url(#${gradientId}-inner)`} opacity={0.95} />
           </G>
         </Svg>
       </Animated.View>
 
-      {/* Percikan api yang naik dan memudar. */}
+      {/* Pijar/ember naik dan memudar. */}
       {EMBER_SPOTS.slice(0, emberCount).map((spot, i) => (
         <Ember
           key={i}
