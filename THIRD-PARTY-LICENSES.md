@@ -21,8 +21,8 @@ model, atau data proprietary / berlisensi tertutup di repo ini.
 | expo-status-bar | ~58.0.5 | MIT | https://github.com/expo/expo (paket `expo-status-bar`) |
 | react-native-safe-area-context | ~5.11.1 | MIT | https://github.com/th3rdwave/react-native-safe-area-context |
 | expo-font | ~58.0.12 | MIT | https://github.com/expo/expo (paket `expo-font`) |
-| @expo-google-fonts/plus-jakarta-sans | ^0.4.2 | MIT (paket); font OFL-1.1 | https://github.com/google/fonts |
-| Plus Jakarta Sans (font, dipakai lewat paket di atas) | — | OFL-1.1 | https://github.com/google/fonts |
+| @expo-google-fonts/inter | ^0.4.3 | MIT (paket); font OFL-1.1 | https://github.com/google/fonts |
+| Inter (font, dipakai lewat paket di atas) | — | OFL-1.1 | https://github.com/google/fonts |
 | expo-auth-session | ^58.0.20 | MIT | https://github.com/expo/expo (paket `expo-auth-session`) |
 | expo-web-browser | ^58.1.0 | MIT | https://github.com/expo/expo (paket `expo-web-browser`) |
 | expo-notifications | ^58.1.11 | MIT | https://github.com/expo/expo (paket `expo-notifications`) |
@@ -36,6 +36,9 @@ model, atau data proprietary / berlisensi tertutup di repo ini.
 | expo-file-system | ~58.0.16 | MIT | https://github.com/expo/expo (paket `expo-file-system`) |
 | react-native-view-shot | ^6.4.0 | MIT | https://github.com/gre/react-native-view-shot |
 | expo-image-manipulator | ^58.0.16 | MIT | https://github.com/expo/expo (paket `expo-image-manipulator`) |
+| @react-native-google-signin/google-signin | ^17.0.0 | MIT | https://github.com/react-native-google-signin/google-signin |
+| expo-document-picker | ~58.0.5 | MIT | https://github.com/expo/expo (paket `expo-document-picker`) |
+| xlsx (SheetJS) | ^0.18.5 | Apache-2.0 | https://sheetjs.com |
 
 ## Pustaka pengembangan (devDependencies)
 
@@ -65,20 +68,18 @@ model, atau data proprietary / berlisensi tertutup di repo ini.
   paket `@expo/vector-icons` berlisensi MIT) untuk tombol pengaturan dan
   ikon pengingat. `react-native-svg` (MIT) dipakai sebagai peer
   dependency lucide. Tidak ada ikon proprietary yang dibundel.
-- **Logo Mister Owl:** Mr. Owl adalah logo aplikasi (ikon, splash, dan
-  mark kecil di layar masuk/Tentang, memakai `assets/adaptive-icon.png`,
-  PNG transparan, karya asli untuk proyek Zeitplan). Sejak revisi desain
-  2026-12-07, Mr. Owl TIDAK lagi tampil sebagai karakter maskot di dalam
-  aplikasi — tidak ada lagi gambar burung hantu besar atau sapaan dari
-  maskot. Logo burung hantu di landing page juga karya asli untuk proyek
-  ini (bukan salinan dari aset berlisensi tertutup).
-- **Font:** font utama aplikasi adalah **Plus Jakarta Sans** (lisensi
-  OFL-1.1, sumber: Google Fonts — https://github.com/google/fonts),
-  dimuat lewat `expo-font` (MIT) dan paket `@expo-google-fonts/plus-jakarta-sans`
-  (MIT; berkas fontnya OFL-1.1). Judul/teks tebal memakai
-  PlusJakartaSans-Bold, teks biasa PlusJakartaSans-Regular, dan teks
-  menengah PlusJakartaSans-Medium/SemiBold. Font ini menggantikan font
-  sistem HP. Script pembuat aset (`scripts/generate-assets.py`) memakai
+- **Logo aplikasi:** logo Zeitplan dipakai pada ikon, splash, dan mark
+  kecil di layar masuk/Tentang (`assets/adaptive-icon.png`, PNG
+  transparan, karya asli untuk proyek Zeitplan). Logo yang sama dipakai
+  di landing page dan bukan salinan dari aset berlisensi tertutup.
+- **Font:** font utama aplikasi adalah **Inter** (lisensi OFL-1.1,
+  dirancang oleh Rasmus Andersson; sumber: Google Fonts —
+  https://github.com/google/fonts), dimuat lewat `expo-font` (MIT) dan
+  paket `@expo-google-fonts/inter` (MIT; berkas fontnya OFL-1.1).
+  Judul/teks tebal memakai Inter-Bold/ExtraBold, teks biasa
+  Inter-Regular, dan teks menengah Inter-Medium/SemiBold. Font ini
+  menggantikan font sistem HP (sejak v2.1.8; sebelumnya Plus Jakarta
+  Sans, juga OFL-1.1). Script pembuat aset (`scripts/generate-assets.py`) memakai
   **DejaVu Sans Bold** bila tersedia — font bebas dengan lisensi yang
   mengizinkan distribusi ulang (berbasis Bitstream Vera, lisensi bebas)
   — atau font default Pillow bila tidak tersedia.
@@ -86,6 +87,18 @@ model, atau data proprietary / berlisensi tertutup di repo ini.
   oleh aplikasi): lisensi HPND (sumber terbuka),
   https://github.com/python-pillow/Pillow
 - **Model / machine learning:** tidak ada model yang dipakai.
+
+## Data cuaca
+
+| Data | Lisensi | Sumber |
+| --- | --- | --- |
+| Open-Meteo (data cuaca + geocoding pencarian kota, Smart Weather Card) | CC BY 4.0 | https://open-meteo.com |
+
+Atribusi: data cuaca oleh [Open-Meteo](https://open-meteo.com), berlisensi
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Kota dipilih
+manual oleh pengguna; yang terkirim ke Open-Meteo hanya nama kota yang
+dicari dan koordinat kota terpilih — tanpa akun, tanpa API key, dan tanpa
+izin lokasi.
 
 ## Data contoh
 
