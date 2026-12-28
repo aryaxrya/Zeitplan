@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Buat placeholder ikon & splash Zeitplan (biru elektrik + kuning).
 
-Dipakai sampai gambar Mister Owl asli siap. Butuh Pillow:
+Dipakai sebagai placeholder bila aset final belum tersedia. Butuh Pillow:
     pip install pillow
 Jalankan dari root repo:  python3 scripts/generate-assets.py
 
