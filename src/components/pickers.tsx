@@ -3,15 +3,20 @@ import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native
 import DateTimePicker, {
   type DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
-import { Clock } from 'lucide-react-native';
+import { Calendar, Clock } from 'lucide-react-native';
 import { formatDateLong, pad, parseKey, toKey } from '../lib/dates';
-import { BLUE, FONT } from '../lib/theme';
-import { useTheme } from '../lib/store';
+import { FONT } from '../lib/theme';
+import { useLanguage, useTheme } from '../lib/store';
+import { IconChip } from './ui';
 
 /**
  * Pemilih tanggal & jam (bukan ketik):
  * - DateField: pilih tanggal dari kalender native.
  * - TimeField: pilih jam & menit dari pemilih jam native.
+ *
+ * Tampilan (v2.1.8, Soft Pastel Bento): field membulat besar dengan
+ * ikon kalender/jam di dalam chip pastel kecil mengikuti aksen tema;
+ * pemilih native yang dibuka perilakunya tidak berubah.
  */
 
 function toDate(key: string): Date {
@@ -39,6 +44,7 @@ export function DateField({
   onChange: (key: string) => void;
 }) {
   const { theme } = useTheme();
+  const { t, language } = useLanguage();
   const [show, setShow] = useState(false);
 
   // PENTING: di Android, `onChange` dipanggil DUA macam peristiwa —
@@ -59,15 +65,24 @@ export function DateField({
       <Text style={[styles.label, { color: theme.muted }]}>{label}</Text>
       <TouchableOpacity
         style={[styles.button, { backgroundColor: theme.inputBg, borderColor: theme.border }]}
-        onPress={() => setShow(true)}>
-        <Text style={[styles.value, { color: theme.text }]}>{formatDateLong(value)}</Text>
+        onPress={() => setShow(true)}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel={label}>
+        <IconChip icon={Calendar} size={36} />
+        <Text style={[styles.value, { color: theme.text }]}>
+          {formatDateLong(value, language)}
+        </Text>
       </TouchableOpacity>
       {show ? (
         <View>
           <DateTimePicker value={toDate(value)} mode="date" display="default" onChange={onPick} />
           {Platform.OS === 'ios' ? (
-            <TouchableOpacity style={[styles.done, { backgroundColor: BLUE }]} onPress={() => setShow(false)}>
-              <Text style={styles.doneText}>Selesai</Text>
+            <TouchableOpacity
+              style={[styles.done, { backgroundColor: theme.accentSolid }]}
+              onPress={() => setShow(false)}
+              activeOpacity={0.85}>
+              <Text style={[styles.doneText, { color: theme.onAccent }]}>{t('common.done')}</Text>
             </TouchableOpacity>
           ) : null}
         </View>
@@ -86,6 +101,7 @@ export function TimeField({
   onChange: (hhmm: string) => void;
 }) {
   const { theme } = useTheme();
+  const { t } = useLanguage();
   const [show, setShow] = useState(false);
 
   // Sama seperti DateField: hanya terapkan nilai bila type === 'set'.
@@ -101,8 +117,11 @@ export function TimeField({
       <Text style={[styles.label, { color: theme.muted }]}>{label}</Text>
       <TouchableOpacity
         style={[styles.button, { backgroundColor: theme.inputBg, borderColor: theme.border }]}
-        onPress={() => setShow(true)}>
-        <Clock size={16} color={theme.muted} />
+        onPress={() => setShow(true)}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel={label}>
+        <IconChip icon={Clock} size={36} />
         <Text style={[styles.value, { color: theme.text }]}>{value}</Text>
       </TouchableOpacity>
       {show ? (
@@ -115,8 +134,11 @@ export function TimeField({
             onChange={onPick}
           />
           {Platform.OS === 'ios' ? (
-            <TouchableOpacity style={[styles.done, { backgroundColor: BLUE }]} onPress={() => setShow(false)}>
-              <Text style={styles.doneText}>Selesai</Text>
+            <TouchableOpacity
+              style={[styles.done, { backgroundColor: theme.accentSolid }]}
+              onPress={() => setShow(false)}
+              activeOpacity={0.85}>
+              <Text style={[styles.doneText, { color: theme.onAccent }]}>{t('common.done')}</Text>
             </TouchableOpacity>
           ) : null}
         </View>
@@ -126,23 +148,23 @@ export function TimeField({
 }
 
 const styles = StyleSheet.create({
-  field: { marginBottom: 10 },
-  label: { fontFamily: FONT.bold, fontSize: 12, marginBottom: 6 },
+  field: { marginBottom: 16 },
+  label: { fontFamily: FONT.semiBold, fontSize: 13, marginBottom: 8, marginLeft: 4 },
   button: {
     alignItems: 'center',
-    borderRadius: 10,
+    borderRadius: 18,
     borderWidth: 1,
     flexDirection: 'row',
-    gap: 8,
+    gap: 12,
     paddingHorizontal: 12,
-    paddingVertical: 11,
+    paddingVertical: 8,
   },
-  value: { fontFamily: FONT.bold, fontSize: 14 },
+  value: { flex: 1, fontFamily: FONT.semiBold, fontSize: 15 },
   done: {
     alignItems: 'center',
-    borderRadius: 10,
-    marginTop: 6,
-    paddingVertical: 10,
+    borderRadius: 16,
+    marginTop: 8,
+    paddingVertical: 12,
   },
-  doneText: { color: '#fff', fontFamily: FONT.bold },
+  doneText: { fontFamily: FONT.extraBold, fontSize: 15 },
 });
