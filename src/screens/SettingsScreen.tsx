@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
-import { requestNotificationPermission } from '../lib/notifications';
-import { Bell, BellRing, ChevronRight, LayoutGrid } from 'lucide-react-native';
-import { useTheme, useZeitplan } from '../lib/store';
-import { BLUE, Card, FONT, SubPageHeader } from '../components/ui';
+import {
+  getNotificationPermission,
+  requestNotificationPermission,
+} from '../lib/notifications';
+import { AlarmClock, Bell, BellRing, ChevronRight, LayoutGrid, Sparkles } from 'lucide-react-native';
+import { useLanguage, useTheme, useZeitplan } from '../lib/store';
+import { Card, FONT, IconChip, PrimaryButton, SubPageHeader } from '../components/ui';
 
 /** Pengaturan: notifikasi, pengingat, pembaruan, widget. */
 export default function SettingsScreen({
@@ -15,28 +18,40 @@ export default function SettingsScreen({
 }) {
   const { account, setNotifPrompted, setUpdateNotifications } = useZeitplan();
   const { theme } = useTheme();
+  const { t } = useLanguage();
   const [checking, setChecking] = useState(false);
+  const [permissionGranted, setPermissionGranted] = useState<boolean | null>(null);
+
+  // Status izin dibaca dari sistem, bukan cache akun, supaya perubahan
+  // lewat pengaturan HP langsung tercermin saat layar ini dibuka.
+  useEffect(() => {
+    let cancelled = false;
+    getNotificationPermission().then((status) => {
+      if (!cancelled && status !== 'unavailable') {
+        setPermissionGranted(status === 'granted');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const requestNotif = async () => {
     setChecking(true);
     try {
       const status = await requestNotificationPermission();
       if (status === 'unavailable') {
-        Alert.alert(
-          'Notifikasi',
-          'Izin notifikasi tidak tersedia di perangkat ini. Coba lagi nanti.',
-        );
+        Alert.alert(t('home.notifications'), t('settings.notifUnavailable'));
         return;
       }
+      setPermissionGranted(status === 'granted');
       setNotifPrompted(status === 'granted');
       Alert.alert(
-        'Notifikasi',
-        status === 'granted'
-          ? 'Notifikasi diaktifkan. Zeitplan bisa mengingatkan jadwal dan tugasmu.'
-          : 'Izin notifikasi belum diberikan. Kamu bisa mengaktifkannya dari Pengaturan HP.',
+        t('home.notifications'),
+        status === 'granted' ? t('settings.notifEnabled') : t('settings.notifDenied'),
       );
     } catch {
-      Alert.alert('Notifikasi', 'Gagal meminta izin notifikasi.');
+      Alert.alert(t('home.notifications'), t('settings.notifRequestFailed'));
     } finally {
       setChecking(false);
     }
@@ -44,59 +59,64 @@ export default function SettingsScreen({
 
   return (
     <View style={styles.root}>
-      <SubPageHeader title="Pengaturan" onBack={onBack} />
+      <SubPageHeader title={t('settings.title')} onBack={onBack} />
       <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
         <Card style={styles.card}>
           <View style={styles.head}>
-            <Bell size={20} color={theme.accent} />
-            <Text style={[styles.title, { color: theme.text }]}>Notifikasi</Text>
+            <IconChip icon={Bell} tone="pink" size={44} />
+            <Text style={[styles.title, { color: theme.text }]}>{t('home.notifications')}</Text>
           </View>
           <Text style={[styles.body, { color: theme.muted }]}>
-            Status izin notifikasi:{' '}
-            {account?.notifGranted ? 'diizinkan' : 'belum diizinkan'}
-            {account?.notifPrompted ? '' : ' (belum pernah diminta)'}.
-            Aktifkan agar Zeitplan bisa mengingatkan jadwal dan tugasmu.
+            {t('settings.notifStatus', {
+              status: (permissionGranted ?? account?.notifGranted)
+                ? t('settings.notifGranted')
+                : t('settings.notifNotGranted'),
+              prompted: account?.notifPrompted ? '' : t('settings.notifNeverAsked'),
+            })}
           </Text>
-          <TouchableOpacity
-            style={[styles.button, { backgroundColor: BLUE }]}
-            onPress={requestNotif}
-            disabled={checking}>
-            <BellRing size={16} color="#fff" />
-            <Text style={styles.buttonText}>
-              {checking ? 'Meminta izin…' : 'Minta izin notifikasi'}
-            </Text>
-          </TouchableOpacity>
+          <View style={{ marginTop: 14 }}>
+            <PrimaryButton
+              label={checking ? t('settings.requestingPermission') : t('settings.requestPermission')}
+              icon={<BellRing size={18} color={theme.onAccent} />}
+              onPress={requestNotif}
+              disabled={checking}
+            />
+          </View>
         </Card>
 
         <Card style={styles.card}>
-          <Text style={[styles.title, { color: theme.text }]}>Pengingat</Text>
+          <View style={styles.head}>
+            <IconChip icon={AlarmClock} tone="yellow" size={44} />
+            <Text style={[styles.title, { color: theme.text }]}>{t('settings.reminders')}</Text>
+          </View>
           <Text style={[styles.body, { color: theme.muted }]}>
-            Pengingat di dalam aplikasi: H-1 pukul 19:00 dan 1 jam sebelum
-            deadline tugas. Pengingat ditampilkan di layar Hari Ini.
+            {t('settings.remindersDesc')}
           </Text>
         </Card>
 
         <Card style={[styles.card, styles.toggleCard]}>
+          <IconChip icon={Sparkles} tone="green" size={44} />
           <View style={{ flex: 1 }}>
-            <Text style={[styles.title, { color: theme.text }]}>Notifikasi pembaruan</Text>
+            <Text style={[styles.title, { color: theme.text }]}>{t('settings.updateNotifications')}</Text>
             <Text style={[styles.body, { color: theme.muted }]}>
-              Beri tahu aku saat ada versi baru Zeitplan.
+              {t('settings.updateNotificationsDesc')}
             </Text>
           </View>
           <Switch
+            accessibilityLabel={t('settings.updateNotifications')}
             value={account?.updateNotifications ?? false}
             onValueChange={setUpdateNotifications}
-            trackColor={{ false: theme.border, true: BLUE }}
+            trackColor={{ false: theme.border, true: theme.accentSolid }}
           />
         </Card>
 
         <Card style={styles.card}>
           <TouchableOpacity style={styles.widgetRow} onPress={onOpenWidget}>
-            <LayoutGrid size={20} color={theme.accent} />
+            <IconChip icon={LayoutGrid} tone="purple" size={44} />
             <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: theme.text }]}>Widget layar beranda</Text>
+              <Text style={[styles.title, { color: theme.text }]}>{t('widgetScreen.title')}</Text>
               <Text style={[styles.body, { color: theme.muted }]}>
-                Tampilkan jadwal hari ini di layar beranda HP.
+                {t('settings.widgetDesc')}
               </Text>
             </View>
             <ChevronRight size={18} color={theme.muted} />
@@ -111,20 +131,10 @@ export default function SettingsScreen({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   scroll: { flex: 1, paddingHorizontal: 16 },
-  card: { marginTop: 8 },
-  toggleCard: { alignItems: 'center', flexDirection: 'row', gap: 10 },
-  head: { alignItems: 'center', flexDirection: 'row', gap: 8, marginBottom: 6 },
-  title: { fontSize: 15, fontFamily: FONT.bold },
+  card: { marginTop: 12 },
+  toggleCard: { alignItems: 'center', flexDirection: 'row', gap: 12 },
+  head: { alignItems: 'center', flexDirection: 'row', gap: 12, marginBottom: 10 },
+  title: { fontSize: 16, fontFamily: FONT.extraBold },
   body: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 19 },
-  button: {
-    alignItems: 'center',
-    borderRadius: 10,
-    flexDirection: 'row',
-    gap: 6,
-    justifyContent: 'center',
-    marginTop: 12,
-    paddingVertical: 11,
-  },
-  buttonText: { color: '#fff', fontFamily: FONT.bold },
-  widgetRow: { alignItems: 'center', flexDirection: 'row', gap: 10 },
+  widgetRow: { alignItems: 'center', flexDirection: 'row', gap: 12 },
 });
