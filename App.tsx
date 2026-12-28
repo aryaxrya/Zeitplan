@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -58,6 +58,17 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import AboutScreen from './src/screens/AboutScreen';
 import WidgetScreen from './src/screens/WidgetScreen';
 import NotificationsScreen from './src/screens/NotificationsScreen';
+
+// Layar tab di-memo (v2.1.9): perubahan keadaan navbar (menyusut/
+// memanjang) me-render ulang Shell, dan tanpa memo layar aktif ikut
+// render ulang — di Jadwal itu berat (kalender 13 bulan) sehingga
+// frame animasi navbar terlewat dan bar terlihat langsung memendek
+// tanpa halus. Props layar tab dibuat stabil (useCallback) di Shell.
+const TodayScreenMemo = memo(TodayScreen);
+const ScheduleScreenMemo = memo(ScheduleScreen);
+const TasksScreenMemo = memo(TasksScreen);
+const NotesScreenMemo = memo(NotesScreen);
+const ProfileScreenMemo = memo(ProfileScreen);
 
 const TABS: { key: TabKey; labelKey: TranslationKey }[] = [
   { key: 'today', labelKey: 'tab.today' },
@@ -319,15 +330,52 @@ function Shell() {
     [setBarCollapsedBoth],
   );
 
+  // Paksa bar memanjang SEKETIKA (v2.1.9): dipakai saat pindah tab /
+  // keluar-masuk sub-halaman. Animasi memanjang yang dimulai saat
+  // navbar tidak terpasang (sub-halaman tampil) bisa tertinggal di
+  // tengah jalan, jadi nilai animasi di-reset langsung ke 0 — navbar
+  // yang baru muncul selalu tampil memanjang menampilkan semua tab.
+  const expandBarNow = useCallback(() => {
+    collapse.stopAnimation();
+    collapse.setValue(0);
+    barCollapsedRef.current = false;
+    setBarCollapsed(false);
+    lastScrollYRef.current = 0;
+    scrollAnchorRef.current = 0;
+    lastScrollDyRef.current = 0;
+  }, [collapse]);
+
   // Ganti tab / buka sub-halaman / editor catatan: bar selalu kembali
   // penuh dan pengukuran scroll di-reset (layar baru mulai dari atas,
   // tidak ada event scroll yang terkirim untuk posisi awalnya).
   useEffect(() => {
-    setBarCollapsedBoth(false);
-    lastScrollYRef.current = 0;
-    scrollAnchorRef.current = 0;
-    lastScrollDyRef.current = 0;
-  }, [tab, page, noteEditor, setBarCollapsedBoth]);
+    expandBarNow();
+  }, [tab, page, noteEditor, expandBarNow]);
+
+  // Callback stabil untuk layar tab (pasangan memo di atas): tanpa ini
+  // props berubah tiap render Shell dan memo tidak berguna.
+  const openProfileTab = useCallback(() => setTab('profile'), []);
+  const openStreakStats = useCallback(() => setStreakStatsOpen(true), []);
+  const openNotificationsPage = useCallback(() => setPage('notifications'), []);
+  const openSharingFromSchedule = useCallback((view: 'mine' | 'imported') => {
+    setSharingNav({ view, nonce: Date.now() });
+    setPage('sharing');
+  }, []);
+  const openNoteEditor = useCallback(
+    (note: NoteItem | null) => setNoteEditor({ note }),
+    [],
+  );
+  const openProfilePage = useCallback((p: ProfilePage) => {
+    if (p === 'sharing') {
+      setSharingNav({ view: 'menu', nonce: Date.now() });
+    }
+    setPage(p);
+  }, []);
+  const openTasksDone = useCallback(() => {
+    setTasksFilterRequest({ filter: 'selesai', nonce: Date.now() });
+    setTab('tasks');
+  }, []);
+  const openNotesTab = useCallback(() => setTab('notes'), []);
 
   // Tekan-tahan lalu geser di bar: sorotan mengikuti jari antar tab,
   // lepas untuk pindah ke tab yang disorot. Gerakan harus dominan
@@ -713,50 +761,36 @@ function Shell() {
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <View style={[styles.content, { paddingTop: insets.top + 10 }]}>
         {tab === 'today' ? (
-          <TodayScreen
-            onOpenProfile={() => setTab('profile')}
-            onOpenStreakStats={() => setStreakStatsOpen(true)}
-            onOpenNotifications={() => setPage('notifications')}
+          <TodayScreenMemo
+            onOpenProfile={openProfileTab}
+            onOpenStreakStats={openStreakStats}
+            onOpenNotifications={openNotificationsPage}
             onScroll={handleTabScroll}
           />
         ) : null}
         {tab === 'schedule' ? (
-          <ScheduleScreen
+          <ScheduleScreenMemo
             onScroll={handleTabScroll}
-            onOpenSharing={(view) => {
-              setSharingNav({ view, nonce: Date.now() });
-              setPage('sharing');
-            }}
+            onOpenSharing={openSharingFromSchedule}
           />
         ) : null}
         {tab === 'tasks' ? (
-          <TasksScreen
+          <TasksScreenMemo
             onScroll={handleTabScroll}
             filterRequest={tasksFilterRequest}
             onFilterRequestConsumed={clearTasksFilterRequest}
           />
         ) : null}
         {tab === 'notes' ? (
-          <NotesScreen
-            onScroll={handleTabScroll}
-            onOpenEditor={(note) => setNoteEditor({ note })}
-          />
+          <NotesScreenMemo onScroll={handleTabScroll} onOpenEditor={openNoteEditor} />
         ) : null}
         {tab === 'profile' ? (
-          <ProfileScreen
+          <ProfileScreenMemo
             onScroll={handleTabScroll}
-            onOpenPage={(p) => {
-              if (p === 'sharing') {
-                setSharingNav({ view: 'menu', nonce: Date.now() });
-              }
-              setPage(p);
-            }}
-            onOpenStreakStats={() => setStreakStatsOpen(true)}
-            onOpenTasksDone={() => {
-              setTasksFilterRequest({ filter: 'selesai', nonce: Date.now() });
-              setTab('tasks');
-            }}
-            onOpenNotes={() => setTab('notes')}
+            onOpenPage={openProfilePage}
+            onOpenStreakStats={openStreakStats}
+            onOpenTasksDone={openTasksDone}
+            onOpenNotes={openNotesTab}
           />
         ) : null}
       </View>
