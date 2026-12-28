@@ -6,6 +6,8 @@
  * pola asli tidak bisa dipulihkan dari hash-nya.
  */
 
+import type { TranslationKey } from './i18n';
+
 const SALT = 'zeitplan-pattern-v1';
 
 function fnv1a(input: string): string {
@@ -41,15 +43,26 @@ export function isValidPattern(dots: number[]): boolean {
  */
 export interface SecurityQuestion {
   id: string;
+  /** Teks ID (kompatibilitas pemanggil lama); tampilkan lewat textKey. */
   text: string;
+  /** Kunci kamus untuk tampilan dua bahasa: t(textKey). */
+  textKey: TranslationKey;
 }
 
 export const SECURITY_QUESTIONS: SecurityQuestion[] = [
-  { id: 'q1', text: 'Makanan kesukaanmu?' },
-  { id: 'q2', text: 'Siapa nama hewan peliharaan pertamamu?' },
-  { id: 'q3', text: 'Di kota mana kamu lahir?' },
-  { id: 'q4', text: 'Siapa nama sahabat masa kecilmu?' },
-  { id: 'q5', text: 'Apa film favoritmu?' },
+  { id: 'q1', text: 'Makanan kesukaanmu?', textKey: 'store.securityQuestion.q1' },
+  {
+    id: 'q2',
+    text: 'Siapa nama hewan peliharaan pertamamu?',
+    textKey: 'store.securityQuestion.q2',
+  },
+  { id: 'q3', text: 'Di kota mana kamu lahir?', textKey: 'store.securityQuestion.q3' },
+  {
+    id: 'q4',
+    text: 'Siapa nama sahabat masa kecilmu?',
+    textKey: 'store.securityQuestion.q4',
+  },
+  { id: 'q5', text: 'Apa film favoritmu?', textKey: 'store.securityQuestion.q5' },
 ];
 
 export function getSecurityQuestion(id: string | null | undefined): SecurityQuestion | null {
