@@ -94,7 +94,7 @@ Aturan sumber terbuka yang diterapkan di repo ini:
 - **Pustaka** — semua dependensi adalah sumber terbuka (mayoritas MIT,
   Apache-2.0, dan sejenisnya). Daftar lengkap beserta sumbernya ada di
   [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md).
-- **Ikon & font** — tidak ada aset proprietary. Font Plus Jakarta Sans
+- **Ikon & font** — tidak ada aset proprietary. Font Inter
   (OFL-1.1), ikon Material dan Lucide (Apache-2.0 / ISC). Logo aplikasi
   adalah karya asli.
 - **Data** — tidak ada data contoh di aplikasi; instalasi baru mulai
