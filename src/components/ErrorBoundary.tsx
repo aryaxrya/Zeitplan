@@ -1,6 +1,8 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { FONT } from '../lib/theme';
+import { translate } from '../lib/i18n';
+import type { Language } from '../lib/i18n';
 
 /**
  * Error Boundary (revisi v2.1.6, perbaikan crash): penangkap error
@@ -19,6 +21,8 @@ import { FONT } from '../lib/theme';
  */
 interface Props {
   children: React.ReactNode;
+  /** Bahasa layar pemulihan (dari store, diteruskan App.tsx). */
+  language?: Language;
 }
 
 interface State {
@@ -42,18 +46,15 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      const language = this.props.language ?? 'id';
       return (
         <View style={styles.root}>
-          <Text style={styles.title}>Terjadi kesalahan</Text>
-          <Text style={styles.body}>
-            Maaf, ada yang tidak beres di layar ini. Datamu aman — coba muat
-            ulang layarnya. Kalau terus muncul, tutup lalu buka lagi
-            aplikasinya.
-          </Text>
+          <Text style={styles.title}>{translate(language, 'app.errorTitle')}</Text>
+          <Text style={styles.body}>{translate(language, 'app.errorBody')}</Text>
           <TouchableOpacity
             style={styles.button}
             onPress={() => this.setState({ hasError: false })}>
-            <Text style={styles.buttonText}>Coba lagi</Text>
+            <Text style={styles.buttonText}>{translate(language, 'common.retry')}</Text>
           </TouchableOpacity>
         </View>
       );
