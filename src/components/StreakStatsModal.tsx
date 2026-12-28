@@ -5,7 +5,7 @@ import { Info, Share2 } from 'lucide-react-native';
 import { useTheme, useZeitplan } from '../lib/store';
 import { errorMessage, isNativeModuleMissingError, saveImageToGallery, shareImage } from '../lib/saveImage';
 import { CenteredModal, FONT, PrimaryButton } from './ui';
-import { FLAME_STAGES, FlameIcon, getStreakStage, weekProgress } from './FlameIcon';
+import { FlameIcon, getFlameStages, getStreakStage, weekProgress } from './FlameIcon';
 
 /**
  * Pop-up statistik streak (permintaan arya 2026-12-08, mengikuti gambar
@@ -32,9 +32,17 @@ export default function StreakStatsModal({
   visible: boolean;
   onClose: () => void;
 }) {
-  const { streak, longestStreak, totalActiveDays, state, showStreakOnHome, setShowStreakOnHome } =
-    useZeitplan();
-  const { theme, isDark } = useTheme();
+  const {
+    streak,
+    longestStreak,
+    totalActiveDays,
+    state,
+    showStreakOnHome,
+    setShowStreakOnHome,
+    t,
+    language,
+  } = useZeitplan();
+  const { theme } = useTheme();
   const shotRef = useRef<any>(null);
   // State proses DIPISAH per tombol (revisi v2.1.2 — laporan arya):
   // sebelumnya SATU `busy` dipakai bersama, sehingga saat menyimpan,
@@ -45,7 +53,7 @@ export default function StreakStatsModal({
   const [showInfo, setShowInfo] = useState(false);
 
   const doneCount = state.tasks.filter((t) => t.done).length;
-  const stage = getStreakStage(streak);
+  const stage = getStreakStage(streak, language);
   const wp = weekProgress(streak);
 
   /** Tangkap kartu statistik sebagai PNG. null bila gagal. */
@@ -58,11 +66,14 @@ export default function StreakStatsModal({
       // menampilkan pesan aslinya supaya terlacak.
       if (isNativeModuleMissingError(err)) {
         Alert.alert(
-          'Bagikan belum bisa di sini',
-          'Penangkapan gambar tidak tersedia di perangkat ini. Coba lagi nanti.',
+          t('streak.shareUnavailableTitle'),
+          t('streak.shareUnavailableBody'),
         );
       } else {
-        Alert.alert('Gagal menangkap gambar', `${errorMessage(err)} Coba lagi.`);
+        Alert.alert(
+          t('streak.captureFailedTitle'),
+          t('streak.errorRetry', { error: errorMessage(err, language) }),
+        );
       }
       return null;
     }
@@ -74,9 +85,12 @@ export default function StreakStatsModal({
     try {
       const uri = await captureCard();
       if (!uri) return;
-      const res = await shareImage(uri, 'Bagikan streak Zeitplan');
+      const res = await shareImage(uri, t('streak.shareTitle'), language);
       if (!res.ok) {
-        Alert.alert('Gagal membagikan', `${res.error ?? 'Gambar streak tidak bisa dibagikan.'} Coba lagi.`);
+        Alert.alert(
+          t('streak.shareFailedTitle'),
+          t('streak.errorRetry', { error: res.error ?? t('streak.shareFailedFallback') }),
+        );
       }
     } finally {
       setSharingBusy(false);
@@ -89,15 +103,15 @@ export default function StreakStatsModal({
     try {
       const uri = await captureCard();
       if (!uri) return;
-      const res = await saveImageToGallery(uri);
+      const res = await saveImageToGallery(uri, language);
       if (res.ok) {
-        Alert.alert('Tersimpan', 'Gambar statistik streak tersimpan di galeri.');
+        Alert.alert(t('streak.savedTitle'), t('streak.savedBody'));
         return;
       }
       if (res.reason === 'permission') {
         Alert.alert(
-          'Izin galeri dibutuhkan',
-          'Izinkan Zeitplan mengakses galeri supaya gambar streak bisa disimpan.',
+          t('streak.galleryPermissionTitle'),
+          t('streak.galleryPermissionBody'),
         );
         return;
       }
@@ -105,17 +119,22 @@ export default function StreakStatsModal({
       // sebagai jalan keluar (lewat lembar berbagi, gambar tetap bisa
       // disimpan pengguna secara manual).
       Alert.alert(
-        'Gagal menyimpan',
-        `Gambar streak tidak bisa disimpan.${res.error ? ` (${res.error})` : ''} Coba lagi, atau bagikan saja.`,
+        t('streak.saveFailedTitle'),
+        t('streak.saveFailedBody', { detail: res.error ? ` (${res.error})` : '' }),
         [
-          { text: 'Tutup', style: 'cancel' },
+          { text: t('common.close'), style: 'cancel' },
           {
-            text: 'Bagikan',
+            text: t('streak.share'),
             onPress: () => {
               void (async () => {
-                const r = await shareImage(uri, 'Bagikan streak Zeitplan');
+                const r = await shareImage(uri, t('streak.shareTitle'), language);
                 if (!r.ok) {
-                  Alert.alert('Gagal membagikan', `${r.error ?? 'Gambar tidak bisa dibagikan.'} Coba lagi.`);
+                  Alert.alert(
+                    t('streak.shareFailedTitle'),
+                    t('streak.errorRetry', {
+                      error: r.error ?? t('streak.shareFailedFallbackShort'),
+                    }),
+                  );
                 }
               })();
             },
@@ -145,55 +164,84 @@ export default function StreakStatsModal({
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[styles.level, { color: theme.muted }]}>
-              {stage.stage === 0 ? stage.name : `${stage.name} · Minggu ke-${stage.week}`}
+              {stage.stage === 0
+                ? stage.name
+                : t('streak.stageWeek', { name: stage.name, week: stage.week })}
             </Text>
             <Text style={[styles.bigNumber, { color: theme.text }]}>{streak}</Text>
-            <Text style={[styles.daysLabel, { color: theme.muted }]}>hari berturut-turut</Text>
+            <Text style={[styles.daysLabel, { color: theme.muted }]}>
+              {t('streak.daysInARow')}
+            </Text>
           </View>
         </View>
 
         <Text style={[styles.milestoneLine, { color: theme.text }]}>
           {wp.atPeak
-            ? `${stage.name} · sudah di puncak`
+            ? t('streak.atPeak', { name: stage.name })
             : stage.stage === 4
-              ? `${stage.name} · ${wp.daysLeft} hari lagi menuju puncak`
+              ? t('streak.daysToPeak', { name: stage.name, days: wp.daysLeft })
               : stage.stage === 0
-                ? `Minggu ke-1 · ${wp.daysLeft} hari lagi untuk menyalakan api`
-                : `Minggu ke-${wp.week + 1} · ${wp.daysLeft} hari lagi`}
+                ? t('streak.daysToLight', { days: wp.daysLeft })
+                : wp.daysLeft === 1
+                  ? t('streak.nextWeekInOneDay', { week: wp.week + 1 })
+                  : t('streak.nextWeekInDays', { week: wp.week + 1, days: wp.daysLeft })}
         </Text>
         <View style={[styles.progressBar, { backgroundColor: theme.track }]}>
-          <View style={[styles.progressFill, { width: `${Math.round(wp.progress * 100)}%` }]} />
+          <View
+            style={[
+              styles.progressFill,
+              {
+                width: `${Math.round(wp.progress * 100)}%`,
+                backgroundColor: stage.colors[1],
+              },
+            ]}
+          />
         </View>
         <Text style={[styles.progressNote, { color: theme.muted }]}>
           {wp.atPeak
-            ? 'Target 7 hari tiap minggu sudah terpenuhi semua.'
+            ? t('streak.allTargetsMet')
             : streak === 0
-              ? 'Selesaikan 1 tugas hari ini untuk menyalakan api.'
-              : `Hari ke-${wp.dayInWeek} dari 7 hari minggu ini`}
+              ? t('streak.stage0Desc')
+              : t('streak.dayOfWeek', { day: wp.dayInWeek })}
         </Text>
 
-        <View style={[styles.statsRow, { backgroundColor: theme.chipBg }]}>
-          <View style={styles.stat}>
-            <Text style={[styles.statNumber, { color: theme.text }]}>{longestStreak}</Text>
-            <Text style={[styles.statLabel, { color: theme.muted }]}>Terpanjang</Text>
+        <View style={styles.statsRow}>
+          <View style={[styles.stat, { backgroundColor: theme.pastel.purple.bg }]}>
+            <Text style={[styles.statNumber, { color: theme.pastel.purple.text }]}>
+              {longestStreak}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.pastel.purple.text }]}>
+              {t('streak.longest')}
+            </Text>
           </View>
-          <View style={styles.stat}>
-            <Text style={[styles.statNumber, { color: theme.text }]}>{totalActiveDays}</Text>
-            <Text style={[styles.statLabel, { color: theme.muted }]}>Total hari</Text>
+          <View style={[styles.stat, { backgroundColor: theme.pastel.blue.bg }]}>
+            <Text style={[styles.statNumber, { color: theme.pastel.blue.text }]}>
+              {totalActiveDays}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.pastel.blue.text }]}>
+              {t('streak.totalDays')}
+            </Text>
           </View>
-          <View style={styles.stat}>
-            <Text style={[styles.statNumber, { color: theme.text }]}>{doneCount}</Text>
-            <Text style={[styles.statLabel, { color: theme.muted }]}>Tugas selesai</Text>
+          <View style={[styles.stat, { backgroundColor: theme.pastel.green.bg }]}>
+            <Text style={[styles.statNumber, { color: theme.pastel.green.text }]}>
+              {doneCount}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.pastel.green.text }]}>
+              {t('streak.tasksDone')}
+            </Text>
           </View>
         </View>
 
         <View style={styles.toggleRow}>
-          <Text style={[styles.toggleLabel, { color: theme.text }]}>Streak di Beranda</Text>
+          <Text style={[styles.toggleLabel, { color: theme.text }]}>
+            {t('streak.showOnHome')}
+          </Text>
           <Switch
+            accessibilityLabel={t('streak.showOnHome')}
             value={showStreakOnHome}
             onValueChange={setShowStreakOnHome}
-            trackColor={{ false: isDark ? '#4B5563' : '#CBD5E1', true: '#1951fc' }}
-            thumbColor="#FFFFFF"
+            trackColor={{ false: theme.track, true: theme.accentSolid }}
+            thumbColor={theme.card}
           />
         </View>
       </View>
@@ -203,10 +251,10 @@ export default function StreakStatsModal({
       <TouchableOpacity
         style={styles.infoButton}
         onPress={() => setShowInfo((v) => !v)}
-        accessibilityLabel="Lihat info target api streak">
+        accessibilityLabel={t('streak.infoLabel')}>
         <Info size={18} color={theme.accent} />
         <Text style={[styles.infoButtonText, { color: theme.accent }]}>
-          {showInfo ? 'Sembunyikan info target api' : 'Info target api'}
+          {showInfo ? t('streak.hideInfo') : t('streak.info')}
         </Text>
       </TouchableOpacity>
 
@@ -217,33 +265,33 @@ export default function StreakStatsModal({
             { backgroundColor: theme.chipBg, borderColor: theme.glassBorder },
           ]}>
           <Text style={[styles.infoTitle, { color: theme.text }]}>
-            Target api streak: 7 hari tiap minggu
+            {t('streak.infoTitle')}
           </Text>
           <Text style={[styles.infoDesc, { color: theme.muted }]}>
-            Selesaikan minimal 1 tugas setiap hari. Setiap 7 hari
-            berturut-turut, apimu naik satu minggu — makin besar dan
-            berubah warna.
+            {t('streak.infoDesc')}
           </Text>
-          {FLAME_STAGES.slice(1).map((s) => (
-            <View key={s.stage} style={styles.infoRow}>
-              <FlameIcon streak={(s.week - 1) * 7 + 1} size={30} />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.infoStageName, { color: theme.text }]}>
-                  {s.name} · Minggu ke-{s.week}
-                </Text>
-                <Text style={[styles.infoStageDesc, { color: theme.muted }]}>
-                  {s.dayRange} · {s.desc}
-                </Text>
+          {getFlameStages(language)
+            .slice(1)
+            .map((s) => (
+              <View key={s.stage} style={styles.infoRow}>
+                <FlameIcon streak={(s.week - 1) * 7 + 1} size={30} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.infoStageName, { color: theme.text }]}>
+                    {t('streak.stageWeek', { name: s.name, week: s.week })}
+                  </Text>
+                  <Text style={[styles.infoStageDesc, { color: theme.muted }]}>
+                    {t('streak.stageRangeDesc', { range: s.dayRange, desc: s.desc })}
+                  </Text>
+                </View>
               </View>
-            </View>
-          ))}
+            ))}
         </View>
       ) : null}
 
       <View style={{ marginTop: 14 }}>
         <PrimaryButton
-          label={sharingBusy ? 'Memproses…' : 'Bagikan gambar'}
-          icon={<Share2 size={18} color="#fff" />}
+          label={sharingBusy ? t('streak.processing') : t('streak.shareImage')}
+          icon={<Share2 size={18} color={theme.onAccent} />}
           onPress={shareImageAction}
           disabled={sharingBusy || savingBusy}
         />
@@ -252,9 +300,9 @@ export default function StreakStatsModal({
         style={styles.saveLink}
         onPress={saveImageAction}
         disabled={sharingBusy || savingBusy}
-        accessibilityLabel="Simpan gambar streak ke galeri">
+        accessibilityLabel={t('streak.saveToGalleryLabel')}>
         <Text style={[styles.saveLinkText, { color: theme.accent }]}>
-          {savingBusy ? 'Menyimpan…' : 'Simpan ke galeri'}
+          {savingBusy ? t('streak.saving') : t('streak.saveToGallery')}
         </Text>
       </TouchableOpacity>
     </CenteredModal>
@@ -263,7 +311,7 @@ export default function StreakStatsModal({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 24,
+    borderRadius: 28,
     borderWidth: 1,
     padding: 20,
   },
@@ -273,26 +321,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   level: { fontFamily: FONT.bold, fontSize: 16 },
-  bigNumber: { fontFamily: FONT.bold, fontSize: 56, lineHeight: 62 },
+  bigNumber: { fontFamily: FONT.extraBold, fontSize: 56, lineHeight: 62, letterSpacing: -1 },
   daysLabel: { fontFamily: FONT.regular, fontSize: 14 },
   milestoneLine: { fontFamily: FONT.bold, fontSize: 16, marginTop: 18 },
   progressBar: {
     borderRadius: 999,
-    height: 10,
+    height: 12,
     marginTop: 10,
     overflow: 'hidden',
   },
-  progressFill: { backgroundColor: '#F59E0B', height: 10 },
+  progressFill: { borderRadius: 999, height: 12 },
   progressNote: { fontFamily: FONT.regular, fontSize: 12, marginTop: 6 },
   statsRow: {
-    borderRadius: 16,
     flexDirection: 'row',
+    gap: 10,
     marginTop: 16,
+  },
+  stat: {
+    alignItems: 'center',
+    borderRadius: 20,
+    flex: 1,
+    paddingHorizontal: 6,
     paddingVertical: 14,
   },
-  stat: { alignItems: 'center', flex: 1 },
-  statNumber: { fontFamily: FONT.bold, fontSize: 22 },
-  statLabel: { fontFamily: FONT.regular, fontSize: 12, marginTop: 2 },
+  statNumber: { fontFamily: FONT.extraBold, fontSize: 22 },
+  statLabel: { fontFamily: FONT.medium, fontSize: 12, marginTop: 2, textAlign: 'center' },
   toggleRow: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -309,7 +362,7 @@ const styles = StyleSheet.create({
   },
   infoButtonText: { fontFamily: FONT.bold, fontSize: 14 },
   infoPanel: {
-    borderRadius: 16,
+    borderRadius: 22,
     borderWidth: 1,
     marginTop: 4,
     padding: 14,
