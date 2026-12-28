@@ -24,7 +24,7 @@
  */
 import { AGENDA_REMINDER_OPTIONS } from '../types';
 import type { AgendaItem, SharedSchedule, Subtask, TaskItem } from '../types';
-import { CATEGORIES, PRIORITIES } from './store';
+import { PRIORITIES } from './store';
 
 export const SHARE_LINK_BASE = 'https://www.zeitplan.my.id/bagikan';
 /** Batas panjang string ter-encode (lihat komentar di atas). */
@@ -260,14 +260,18 @@ function cleanAgenda(raw: unknown): Omit<AgendaItem, 'id'> | null {
   if (!isRecord(raw)) return null;
   const title = cleanString(raw.title, 200);
   if (!title) return null;
-  if (!CATEGORIES.includes(raw.category as never)) return null;
+  // Kategori: nama apa pun yang wajar (maks. 30 karakter) — kategori
+  // kustom pengguna (v2.1.8) tidak boleh membuat item ditolak.
+  // Tautan lama (kategori bawaan) tetap terbaca seperti sebelumnya.
+  const category = cleanString(raw.category, 30);
+  if (!category) return null;
   if (typeof raw.day !== 'number' || !Number.isInteger(raw.day) || raw.day < 0 || raw.day > 6) {
     return null;
   }
   if (!validHhmm(raw.start) || !validHhmm(raw.end)) return null;
   const out: Omit<AgendaItem, 'id'> = {
     title,
-    category: raw.category as AgendaItem['category'],
+    category,
     day: raw.day,
     start: raw.start,
     end: raw.end,
@@ -288,7 +292,8 @@ function cleanTask(raw: unknown): DecodedTask | null {
   if (!isRecord(raw)) return null;
   const title = cleanString(raw.title, 200);
   if (!title) return null;
-  if (!CATEGORIES.includes(raw.category as never)) return null;
+  const category = cleanString(raw.category, 30);
+  if (!category) return null;
   if (!validDateKey(raw.deadline) || !validHhmm(raw.time)) return null;
   if (!PRIORITIES.includes(raw.priority as never)) return null;
   const project =
@@ -307,7 +312,7 @@ function cleanTask(raw: unknown): DecodedTask | null {
   return {
     title,
     project,
-    category: raw.category as TaskItem['category'],
+    category,
     deadline: raw.deadline,
     time: raw.time,
     priority: raw.priority as TaskItem['priority'],
