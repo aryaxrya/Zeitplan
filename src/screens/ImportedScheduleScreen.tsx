@@ -10,10 +10,10 @@
  */
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useTheme } from '../lib/store';
+import { useLanguage, useTheme } from '../lib/store';
 import { formatDateLong } from '../lib/dates';
 import type { ImportedSchedule } from '../types';
-import { FONT } from '../components/ui';
+import { Card, FONT } from '../components/ui';
 import SharedScheduleTable from '../components/SharedScheduleTable';
 
 export default function ImportedScheduleScreen({
@@ -22,24 +22,35 @@ export default function ImportedScheduleScreen({
   schedule: ImportedSchedule;
 }) {
   const { theme } = useTheme();
+  const { t, language } = useLanguage();
 
   return (
     <ScrollView style={styles.root} showsVerticalScrollIndicator={false}>
-      <Text style={[styles.title, { color: theme.text }]}>{schedule.name}</Text>
-      <Text style={[styles.meta, { color: theme.muted }]}>
-        dibagikan oleh {schedule.sharedBy} · diimpor {formatDateLong(schedule.importedAt)}
-      </Text>
-      <Text style={[styles.note, { color: theme.muted }]}>
-        Ini salinan jadwal saat tautan dibuat. Perubahan pemilik setelah
-        itu tidak otomatis muncul di sini — minta tautan baru bila jadwal
-        berubah.
-      </Text>
-      <View style={[styles.tableCard, { backgroundColor: '#FFFFFF' }]}>
+      <Card pastel="accent" style={styles.headCard}>
+        <Text style={[styles.title, { color: theme.text }]}>{schedule.name}</Text>
+        <Text style={[styles.meta, { color: theme.muted }]}>
+          {t('imported.meta', {
+            sharedBy: schedule.sharedBy,
+            date: formatDateLong(schedule.importedAt, language),
+          })}
+        </Text>
+        <Text style={[styles.note, { color: theme.muted }]}>{t('imported.note')}</Text>
+      </Card>
+      {/* Kartu tabel selalu putih (palet LIGHT_TABLE) supaya tabel dan
+          hasil ekspor PNG tetap terbaca di kedua tema. */}
+      <View
+        style={[
+          styles.tableCard,
+          { backgroundColor: '#FFFFFF', shadowColor: theme.shadow },
+        ]}>
         <SharedScheduleTable
           agenda={schedule.agenda}
           tasks={schedule.tasks}
           title={schedule.name}
-          subtitle={`${schedule.agenda.length} agenda · ${schedule.tasks.length} tugas`}
+          subtitle={t('imported.subtitle', {
+            agenda: schedule.agenda.length,
+            tasks: schedule.tasks.length,
+          })}
         />
       </View>
       <View style={{ height: 24 }} />
@@ -49,12 +60,17 @@ export default function ImportedScheduleScreen({
 
 const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 16 },
-  title: { fontSize: 20, fontFamily: FONT.bold, marginTop: 4 },
+  headCard: { marginTop: 8 },
+  title: { fontSize: 21, fontFamily: FONT.extraBold, letterSpacing: -0.3 },
   meta: { fontFamily: FONT.regular, fontSize: 13, marginTop: 4 },
   note: { fontFamily: FONT.regular, fontSize: 12, lineHeight: 18, marginTop: 8 },
   tableCard: {
-    borderRadius: 20,
-    marginTop: 16,
+    borderRadius: 26,
+    elevation: 2,
+    marginTop: 14,
     padding: 16,
+    shadowOffset: { height: 4, width: 0 },
+    shadowOpacity: 0.07,
+    shadowRadius: 16,
   },
 });
