@@ -39,7 +39,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { CATEGORIES, PRIORITIES, useTheme, useZeitplan } from '../lib/store';
+import { PRIORITIES, useTheme, useZeitplan } from '../lib/store';
+import { categoryLabel, priorityLabel } from '../lib/i18n';
 import { agendasOnDate, agendasOnWeekdayThisWeek } from '../lib/agenda';
 import {
   addDaysKey,
@@ -55,13 +56,12 @@ import {
 } from '../lib/dates';
 import { deadlineLabel } from '../lib/reminders';
 import { encodeSharedSchedule } from '../lib/shareCodec';
-import { AGENDA_REMINDER_OPTIONS, categoryColor, categoryOnColor } from '../types';
-import type { AgendaItem, AgendaReminder, Category, Priority, Subtask, TaskItem } from '../types';
+import type { AgendaItem, AgendaReminder, Priority, Subtask, TaskItem } from '../types';
 import {
   FONT,
-  BLUE,
   Card,
   CategoryChip,
+  categoryTone,
   CenteredModal,
   CheckBox,
   EmptyState,
@@ -71,11 +71,18 @@ import {
   StrikeText,
 } from '../components/ui';
 import { DateField, TimeField } from '../components/pickers';
+import { textOnColor } from '../lib/theme';
 import SharedScheduleTable from '../components/SharedScheduleTable';
+import CategoryPicker from '../components/CategoryPicker';
 
 const MONTHS_ID = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+const MONTHS_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
 const PRIORITY_WEIGHT: Record<Priority, number> = { tinggi: 0, sedang: 1, rendah: 2 };
@@ -101,6 +108,8 @@ export default function SharedScheduleEditorScreen({
     toggleSharedSubtask,
     addSharedSubtask,
     deleteSharedSubtask,
+    t,
+    language,
   } = useZeitplan();
   const { theme, isDark } = useTheme();
 
@@ -141,7 +150,7 @@ export default function SharedScheduleEditorScreen({
   const [location, setLocation] = useState('');
   const [start, setStart] = useState('09:00');
   const [end, setEnd] = useState('10:00');
-  const [category, setCategory] = useState<Category>('Kerja');
+  const [category, setCategory] = useState<string>('Kerja');
   const [reminder, setReminder] = useState<AgendaReminder>('1h');
   const [applyToAll, setApplyToAll] = useState(false);
 
@@ -156,7 +165,7 @@ export default function SharedScheduleEditorScreen({
   const [taskTitle, setTaskTitle] = useState('');
   const [taskProject, setTaskProject] = useState('');
   const [taskPriority, setTaskPriority] = useState<Priority>('sedang');
-  const [taskCategory, setTaskCategory] = useState<Category>('Kerja');
+  const [taskCategory, setTaskCategory] = useState<string>('Kerja');
   const [taskDeadline, setTaskDeadline] = useState(todayKey());
   const [taskTime, setTaskTime] = useState('19:00');
   const [taskSubtasks, setTaskSubtasks] = useState<string[]>([]);
@@ -198,7 +207,7 @@ export default function SharedScheduleEditorScreen({
         if (a.done !== b.done) return a.done ? 1 : -1;
         const p = PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority];
         if (p !== 0) return p;
-        return a.time < b.time ? -1 : 1;
+        return a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
       }
       const ka = a.deadline + a.time;
       const kb = b.deadline + b.time;
@@ -287,7 +296,7 @@ export default function SharedScheduleEditorScreen({
     setAgendaModal({ dateKey, day });
   };
 
-  const openEditAgenda = (a: AgendaItem) => {
+  const openEditAgenda = (a: AgendaItem, contextDate?: string | null) => {
     setTitle(a.title);
     setLocation(a.location ?? '');
     setNote(a.note ?? '');
@@ -296,13 +305,17 @@ export default function SharedScheduleEditorScreen({
     setEnd(a.end);
     setCategory(a.category);
     setApplyToAll(!a.date);
-    setAgendaModal({ dateKey: a.date ?? null, day: a.day, editId: a.id });
+    setAgendaModal({ dateKey: a.date ?? contextDate ?? null, day: a.day, editId: a.id });
   };
 
   const submitAgenda = () => {
-    if (!schedule || !title.trim() || !agendaModal) return;
+    if (!schedule || !agendaModal) return;
+    if (!title.trim()) {
+      Alert.alert(t('schedule.titleRequiredTitle'), t('schedule.titleRequiredMessage'));
+      return;
+    }
     if (timeToMinutes(end) <= timeToMinutes(start)) {
-      Alert.alert('Jam tidak valid', 'Jam selesai harus setelah jam mulai.');
+      Alert.alert(t('schedule.invalidTimeTitle'), t('schedule.invalidTimeMessage'));
       return;
     }
     const date = applyToAll
@@ -345,17 +358,21 @@ export default function SharedScheduleEditorScreen({
   const submitTask = () => {
     if (!schedule) return;
     if (!taskTitle.trim()) {
-      Alert.alert('Judul belum diisi', 'Isi dulu judul tugasnya.');
+      Alert.alert(t('sharedEditor.titleRequiredTitle'), t('sharedEditor.titleRequiredMessage'));
       return;
     }
-    const checklist: Subtask[] = taskSubtasks.map((label, i) => ({
+    const pendingSubtask = taskSubtaskInput.trim();
+    const checklist: Subtask[] = [
+      ...taskSubtasks,
+      ...(pendingSubtask ? [pendingSubtask] : []),
+    ].map((label, i) => ({
       id: `new-${Date.now()}-${i}`,
       label,
       done: false,
     }));
     addSharedTask(schedule.id, {
       title: taskTitle.trim(),
-      project: taskProject.trim() || 'Umum',
+      project: taskProject.trim() || t('tasks.generalProject'),
       category: taskCategory,
       deadline: taskDeadline,
       time: taskTime,
@@ -381,14 +398,14 @@ export default function SharedScheduleEditorScreen({
     if (!schedule) return;
     const effectiveName = commitName();
     if (!effectiveName) {
-      Alert.alert('Nama belum diisi', 'Isi dulu nama jadwal sebelum membagikannya.');
+      Alert.alert(t('sharedEditor.nameRequiredTitle'), t('sharedEditor.nameRequiredShare'));
       return;
     }
     const link = encodeSharedSchedule({ ...schedule, name: effectiveName });
     if (!link) {
       Alert.alert(
-        'Jadwal terlalu besar untuk tautan',
-        'Isi jadwal ini terlalu banyak untuk dimuat dalam satu tautan. Hapus sebagian agenda atau tugas, lalu coba bagikan lagi.',
+        t('sharedEditor.scheduleTooLargeTitle'),
+        t('sharedEditor.scheduleTooLargeMessage'),
       );
       return;
     }
@@ -407,10 +424,10 @@ export default function SharedScheduleEditorScreen({
       <ScrollView style={styles.root} showsVerticalScrollIndicator={false}>
         <EmptyState
           icon={<CalendarDays size={40} color={theme.muted} />}
-          title="Jadwal tidak ditemukan"
-          subtitle="Jadwal ini mungkin sudah dihapus."
+          title={t('sharedEditor.notFoundTitle')}
+          subtitle={t('sharedEditor.notFoundSubtitle')}
         />
-        <PrimaryButton label="Kembali" onPress={onBack} />
+        <PrimaryButton label={t('common.back')} onPress={onBack} />
         <View style={{ height: 24 }} />
       </ScrollView>
     );
@@ -422,38 +439,38 @@ export default function SharedScheduleEditorScreen({
       <View style={styles.nameRow}>
         <TextInput
           style={[styles.nameInput, inputStyle]}
-          placeholder="Nama jadwal bersama"
+          placeholder={t('sharedEditor.namePlaceholder')}
           placeholderTextColor={theme.muted}
           value={nameDraft}
           onChangeText={setNameDraft}
           onEndEditing={() => {
             if (!commitName()) {
-              Alert.alert('Nama belum diisi', 'Nama jadwal tidak boleh kosong.');
+              Alert.alert(t('sharedEditor.nameRequiredTitle'), t('sharedEditor.nameEmpty'));
             }
           }}
           returnKeyType="done"
         />
         <TouchableOpacity
-          style={[styles.shareButton, { backgroundColor: BLUE }]}
+          style={[styles.shareButton, { backgroundColor: theme.accentSolid }]}
           onPress={openShare}
-          accessibilityLabel="Bagikan jadwal">
-          <Share2 size={20} color="#fff" />
+          accessibilityLabel={t('sharedEditor.shareSchedule')}>
+          <Share2 size={20} color={theme.onAccent} />
         </TouchableOpacity>
       </View>
       <Text style={[styles.ownerLine, { color: theme.muted }]}>
-        dibuat oleh {schedule.ownerName}
+        {t('sharedEditor.createdBy', { name: schedule.ownerName })}
       </Text>
 
       <SectionTitle
-        title="Agenda"
-        subtitle="Pilih hari, lihat agenda, tambah yang baru."
+        title={t('sharedEditor.agendaTitle')}
+        subtitle={t('schedule.weeklySubtitle')}
         action={
           <TouchableOpacity
             style={[styles.tableButton, { backgroundColor: theme.card, borderColor: theme.glassBorder }]}
             onPress={() => setTableOpen(true)}
-            accessibilityLabel="Lihat tabel jadwal">
+            accessibilityLabel={t('sharedEditor.viewScheduleTable')}>
             <Table2 size={18} color={theme.accent} />
-            <Text style={[styles.tableButtonText, { color: theme.accent }]}>Tabel</Text>
+            <Text style={[styles.tableButtonText, { color: theme.accent }]}>{t('schedule.table')}</Text>
           </TouchableOpacity>
         }
       />
@@ -464,46 +481,48 @@ export default function SharedScheduleEditorScreen({
             style={[
               styles.dayButton,
               {
-                backgroundColor: selectedDay === d ? BLUE : theme.card,
-                borderColor: selectedDay === d ? BLUE : theme.glassBorder,
+                backgroundColor: selectedDay === d ? theme.accentSolid : theme.card,
+                borderColor: selectedDay === d ? theme.accentSolid : theme.glassBorder,
               },
             ]}
             onPress={() => setSelectedDay(d)}>
             <Text
               style={[
                 styles.dayButtonText,
-                { color: selectedDay === d ? '#fff' : theme.text },
+                { color: selectedDay === d ? theme.onAccent : theme.text },
               ]}>
-              {dayNameShort(d)}
+              {dayNameShort(d, language)}
             </Text>
           </TouchableOpacity>
         ))}
       </View>
 
-      <Text style={[styles.dayTitle, { color: theme.text }]}>{dayNameLong(selectedDay)}</Text>
+      <Text style={[styles.dayTitle, { color: theme.text }]}>{dayNameLong(selectedDay, language)}</Text>
       {dayAgenda.length === 0 ? (
         <EmptyState
           icon={<CalendarDays size={40} color={theme.muted} />}
-          title="Belum ada agenda"
-          subtitle="Tambah agenda untuk hari ini."
+          title={t('schedule.emptyEventsTitle')}
+          subtitle={t('schedule.emptyEventsSubtitle')}
         />
       ) : (
-        dayAgenda.map((a) => (
+        dayAgenda.map((a) => {
+          const pastel = theme.pastel[categoryTone(a.category, state.customCategories)];
+          return (
           <TouchableOpacity
             key={a.id}
             onPress={() => openEditAgenda(a)}
-            accessibilityLabel={`Ubah agenda ${a.title}`}
+            accessibilityLabel={t('schedule.editEventLabel', { title: a.title })}
             activeOpacity={0.85}>
-            <Card style={[styles.agendaCard, { borderLeftColor: categoryColor(a.category, isDark), borderLeftWidth: 4 }]}>
+            <Card pastel={categoryTone(a.category, state.customCategories)} style={styles.agendaCard}>
               <View style={styles.agendaRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.agendaTitle, { color: theme.text }]}>{a.title}</Text>
-                  <Text style={[styles.agendaMeta, { color: theme.muted }]}>
+                  <Text style={[styles.agendaTitle, { color: pastel.text }]}>{a.title}</Text>
+                  <Text style={[styles.agendaMeta, { color: pastel.text }]}>
                     {a.start}–{a.end}
                     {a.location ? ` · ${a.location}` : ''}
                   </Text>
                   {a.note ? (
-                    <Text style={[styles.agendaNote, { color: theme.muted }]} numberOfLines={2}>
+                    <Text style={[styles.agendaNote, { color: pastel.text }]} numberOfLines={2}>
                       {a.note}
                     </Text>
                   ) : null}
@@ -511,46 +530,47 @@ export default function SharedScheduleEditorScreen({
                 </View>
                 <TouchableOpacity
                   onPress={() => setDeleteAgendaTarget(a)}
-                  accessibilityLabel="Hapus agenda">
+                  accessibilityLabel={t('schedule.deleteEvent')}>
                   <Trash2 size={20} color={theme.danger} />
                 </TouchableOpacity>
               </View>
             </Card>
           </TouchableOpacity>
-        ))
+          );
+        })
       )}
 
       <View style={{ marginTop: 12 }}>
         <PrimaryButton
-          label="Tambah agenda"
-          icon={<Plus size={18} color="#fff" />}
+          label={t('schedule.addEvent')}
+          icon={<Plus size={18} color={theme.onAccent} />}
           onPress={() => openAgendaForDay(selectedDay)}
         />
       </View>
 
-      <SectionTitle title="Kalender" subtitle="Geser bulan dengan tombol panah. Ketuk tanggal untuk melihat agenda." />
+      <SectionTitle title={t('schedule.calendarTitle')} subtitle={t('sharedEditor.calendarSubtitle')} />
 
       <Card style={styles.calCard}>
         <View style={styles.calNav}>
           <TouchableOpacity
             style={[styles.navButton, { backgroundColor: theme.chipBg }]}
             onPress={() => shiftMonth(-1)}
-            accessibilityLabel="Bulan sebelumnya">
+            accessibilityLabel={t('schedule.prevMonth')}>
             <ChevronLeft size={20} color={theme.text} />
           </TouchableOpacity>
           <Text style={[styles.calTitle, { color: theme.text }]}>
-            {`${MONTHS_ID[calMonth]} ${calYear}`}
+            {`${(language === 'en' ? MONTHS_EN : MONTHS_ID)[calMonth]} ${calYear}`}
           </Text>
           <TouchableOpacity
             style={[styles.navButton, { backgroundColor: theme.chipBg }]}
             onPress={() => shiftMonth(1)}
-            accessibilityLabel="Bulan berikutnya">
+            accessibilityLabel={t('schedule.nextMonth')}>
             <ChevronRight size={20} color={theme.text} />
           </TouchableOpacity>
         </View>
         <View style={styles.monthGrid}>
-          {['S', 'S', 'R', 'K', 'J', 'S', 'M'].map((d, i) => (
-            <Text key={i} style={[styles.calHead, { color: theme.muted }]}>{d}</Text>
+          {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+            <Text key={i} style={[styles.calHead, { color: theme.muted }]}>{dayNameShort(i, language).slice(0, 1)}</Text>
           ))}
           {calCells.map((cell) => {
             const { day, key, inMonth } = cell;
@@ -566,40 +586,41 @@ export default function SharedScheduleEditorScreen({
                   setSelectedDate(key);
                   setDayDetail(key);
                 }}
-                accessibilityLabel={`Tanggal ${day} ${MONTHS_ID[calMonth]}`}>
+                accessibilityLabel={formatDateLong(key, language)}
+                accessibilityState={{ selected: isSelected }}>
                 <View
                   style={[
                     styles.calCircle,
-                    isSelected ? { backgroundColor: BLUE } : undefined,
-                    !isSelected && isTodayCell ? { borderColor: BLUE, borderWidth: 1.5 } : undefined,
+                    isSelected ? { backgroundColor: theme.accentSolid } : undefined,
+                    !isSelected && isTodayCell ? { borderColor: theme.accent, borderWidth: 1.5 } : undefined,
                   ]}>
                   <Text
                     style={[
                       styles.calDay,
-                      { color: isSelected ? '#fff' : inMonth ? theme.text : theme.muted },
+                      { color: isSelected ? theme.onAccent : inMonth ? theme.text : theme.muted },
                       isSelected || isTodayCell ? styles.calDayBold : undefined,
                     ]}>
                     {day}
                   </Text>
                 </View>
                 <View style={styles.calDots}>
-                  {hasTask ? <View style={[styles.calDot, { backgroundColor: BLUE }]} /> : null}
-                  {hasAgenda ? <View style={[styles.calDot, { backgroundColor: '#22C55E' }]} /> : null}
+                  {hasTask ? <View style={[styles.calDot, { backgroundColor: theme.accentSolid }]} /> : null}
+                  {hasAgenda ? <View style={[styles.calDot, { backgroundColor: theme.success }]} /> : null}
                 </View>
               </TouchableOpacity>
             );
           })}
         </View>
         <Text style={[styles.calLegend, { color: theme.muted }]}>
-          Ketuk tanggal untuk melihat agenda · Titik biru = deadline tugas · Titik hijau = ada agenda
+          {t('sharedEditor.calendarLegend')}
         </Text>
       </Card>
 
-      <SectionTitle title="Tugas" subtitle="Deadline, prioritas, dan sub-checklist." />
+      <SectionTitle title={t('tab.tasks')} subtitle={t('sharedEditor.tasksSubtitle')} />
       <View style={{ marginTop: 4 }}>
         <PrimaryButton
-          label="Tambah tugas"
-          icon={<Plus size={18} color="#fff" />}
+          label={t('sharedEditor.addTask')}
+          icon={<Plus size={18} color={theme.onAccent} />}
           onPress={() => {
             resetTaskForm();
             setTaskAddOpen(true);
@@ -609,24 +630,24 @@ export default function SharedScheduleEditorScreen({
       {sortedTasks.length === 0 ? (
         <EmptyState
           icon={<ListChecks size={40} color={theme.muted} />}
-          title="Belum ada tugas"
-          subtitle="Tambah tugas untuk jadwal bersama ini."
+          title={t('sharedEditor.emptyTasksTitle')}
+          subtitle={t('sharedEditor.emptyTasksSubtitle')}
         />
       ) : (
-        sortedTasks.map((t) => {
-          const doneCount = t.checklist.filter((c) => c.done).length;
-          const editing = editingTaskId === t.id;
-          const isToday = t.deadline === todayKey();
+        sortedTasks.map((task) => {
+          const doneCount = task.checklist.filter((c) => c.done).length;
+          const editing = editingTaskId === task.id;
+          const isToday = task.deadline === todayKey();
           return (
             <Card
-              key={t.id}
+              key={task.id}
               style={[
                 styles.taskCard,
                 { borderWidth: 1.5, elevation: 3, shadowColor: theme.shadow, shadowOffset: { height: 2, width: 0 }, shadowOpacity: 0.1, shadowRadius: 6 },
-                isToday ? { borderColor: BLUE } : undefined,
+                isToday ? { borderColor: theme.accent } : undefined,
               ]}>
               <View style={styles.taskRow}>
-                <CheckBox checked={t.done} onPress={() => toggleSharedTask(schedule.id, t.id)} />
+                <CheckBox checked={task.done} onPress={() => toggleSharedTask(schedule.id, task.id)} />
                 <View style={{ flex: 1 }}>
                   {editing ? (
                     <>
@@ -635,27 +656,27 @@ export default function SharedScheduleEditorScreen({
                         value={editTaskTitle}
                         onChangeText={setEditTaskTitle}
                       />
-                      <TimeField label="Jam deadline" value={editTaskTime} onChange={setEditTaskTime} />
-                      <DateField label="Deadline" value={editTaskDeadline} onChange={setEditTaskDeadline} />
-                      <PrimaryButton label="Simpan perubahan" onPress={() => saveTaskEdit(t.id)} />
+                      <TimeField label={t('sharedEditor.deadlineTime')} value={editTaskTime} onChange={setEditTaskTime} />
+                      <DateField label={t('sharedEditor.deadline')} value={editTaskDeadline} onChange={setEditTaskDeadline} />
+                      <PrimaryButton label={t('sharedEditor.saveChanges')} onPress={() => saveTaskEdit(task.id)} />
                     </>
                   ) : (
                     <>
                       <StrikeText
-                        struck={t.done}
+                        struck={task.done}
                         style={[
                           styles.taskTitle,
-                          { color: t.done ? theme.muted : theme.text },
+                          { color: task.done ? theme.muted : theme.text },
                         ]}>
-                        {t.title}
+                        {task.title}
                       </StrikeText>
                       <Text style={[styles.taskMeta, { color: theme.muted }]}>
-                        {t.project} · {formatDateShort(t.deadline)} {t.time} · {deadlineLabel(t)}
-                        {isToday ? ' · Hari ini' : ''}
+                        {task.project} · {formatDateShort(task.deadline, language)} {task.time} · {deadlineLabel(task, language)}
+                        {isToday ? ` · ${t('home.today')}` : ''}
                       </Text>
                       <View style={styles.badgeRow}>
-                        <CategoryChip category={t.category} />
-                        <PriorityBadge priority={t.priority} />
+                        <CategoryChip category={task.category} />
+                        <PriorityBadge priority={task.priority} />
                       </View>
                     </>
                   )}
@@ -663,27 +684,27 @@ export default function SharedScheduleEditorScreen({
                 {!editing ? (
                   <TouchableOpacity
                     onPress={() => {
-                      setEditingTaskId(t.id);
-                      setEditTaskTitle(t.title);
-                      setEditTaskDeadline(t.deadline);
-                      setEditTaskTime(t.time || '19:00');
+                      setEditingTaskId(task.id);
+                      setEditTaskTitle(task.title);
+                      setEditTaskDeadline(task.deadline);
+                      setEditTaskTime(task.time || '19:00');
                     }}
                     style={styles.editButton}
-                    accessibilityLabel="Ubah tugas">
+                    accessibilityLabel={t('sharedEditor.editTask')}>
                     <Pencil size={16} color={theme.accent} />
-                    <Text style={[styles.edit, { color: theme.accent }]}>Ubah</Text>
+                    <Text style={[styles.edit, { color: theme.accent }]}>{t('common.edit')}</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
 
-              {t.checklist.length > 0 ? (
+              {task.checklist.length > 0 ? (
                 <View style={[styles.checklist, { borderTopColor: theme.border }]}>
-                  {t.checklist.map((c) => (
+                  {task.checklist.map((c) => (
                     <View key={c.id} style={styles.subtask}>
                       <CheckBox
                         checked={c.done}
                         size={20}
-                        onPress={() => toggleSharedSubtask(schedule.id, t.id, c.id)}
+                        onPress={() => toggleSharedSubtask(schedule.id, task.id, c.id)}
                       />
                       <View style={{ flex: 1 }}>
                         <StrikeText
@@ -696,15 +717,15 @@ export default function SharedScheduleEditorScreen({
                         </StrikeText>
                       </View>
                       <TouchableOpacity
-                        onPress={() => deleteSharedSubtask(schedule.id, t.id, c.id)}
+                        onPress={() => deleteSharedSubtask(schedule.id, task.id, c.id)}
                         hitSlop={8}
-                        accessibilityLabel={`Hapus sub-tugas ${c.label}`}>
+                        accessibilityLabel={t('sharedEditor.deleteSubtaskLabel', { label: c.label })}>
                         <X size={16} color={theme.danger} />
                       </TouchableOpacity>
                     </View>
                   ))}
                   <Text style={[styles.subtaskCount, { color: theme.muted }]}>
-                    {doneCount}/{t.checklist.length} sub-tugas selesai
+                    {t('sharedEditor.subtasksDone', { done: doneCount, total: task.checklist.length })}
                   </Text>
                 </View>
               ) : null}
@@ -712,20 +733,20 @@ export default function SharedScheduleEditorScreen({
               <View style={styles.subtaskAdd}>
                 <TextInput
                   style={[styles.input, styles.subtaskInput, inputStyle]}
-                  placeholder="+ Tambah sub-tugas"
+                  placeholder={t('sharedEditor.addSubtaskPlaceholder')}
                   placeholderTextColor={theme.muted}
-                  value={subtaskDrafts[t.id] ?? ''}
-                  onChangeText={(v) => setSubtaskDrafts((s) => ({ ...s, [t.id]: v }))}
+                  value={subtaskDrafts[task.id] ?? ''}
+                  onChangeText={(v) => setSubtaskDrafts((s) => ({ ...s, [task.id]: v }))}
                 />
                 <TouchableOpacity
-                  style={styles.subtaskButton}
+                  style={[styles.subtaskButton, { backgroundColor: theme.accentSolid }]}
                   onPress={() => {
-                    const label = (subtaskDrafts[t.id] ?? '').trim();
+                    const label = (subtaskDrafts[task.id] ?? '').trim();
                     if (!label) return;
-                    addSharedSubtask(schedule.id, t.id, label);
-                    setSubtaskDrafts((s) => ({ ...s, [t.id]: '' }));
+                    addSharedSubtask(schedule.id, task.id, label);
+                    setSubtaskDrafts((s) => ({ ...s, [task.id]: '' }));
                   }}>
-                  <Text style={styles.subtaskButtonText}>Tambah</Text>
+                  <Text style={[styles.subtaskButtonText, { color: theme.onAccent }]}>{t('common.add')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -733,20 +754,20 @@ export default function SharedScheduleEditorScreen({
                 style={styles.deleteButton}
                 onPress={() =>
                   Alert.alert(
-                    'Hapus tugas ini?',
-                    `"${t.title}" akan dihapus dari jadwal bersama ini.`,
+                    t('sharedEditor.deleteTaskConfirmTitle'),
+                    t('sharedEditor.deleteTaskConfirmMessage', { title: task.title }),
                     [
-                      { text: 'Batal', style: 'cancel' },
+                      { text: t('common.cancel'), style: 'cancel' },
                       {
-                        text: 'Ya, hapus',
+                        text: t('schedule.yesDelete'),
                         style: 'destructive',
-                        onPress: () => deleteSharedTask(schedule.id, t.id),
+                        onPress: () => deleteSharedTask(schedule.id, task.id),
                       },
                     ],
                   )
                 }>
                 <Trash2 size={14} color={theme.danger} />
-                <Text style={[styles.deleteText, { color: theme.danger }]}>Hapus tugas</Text>
+                <Text style={[styles.deleteText, { color: theme.danger }]}>{t('sharedEditor.deleteTask')}</Text>
               </TouchableOpacity>
             </Card>
           );
@@ -758,12 +779,12 @@ export default function SharedScheduleEditorScreen({
         style={styles.deleteScheduleButton}
         onPress={() =>
           Alert.alert(
-            'Hapus jadwal bersama ini?',
-            `"${schedule.name}" beserta semua agenda dan tugasnya akan dihapus. Tautan yang sudah dibagikan tidak lagi bisa diimpor ulang dari HP ini, tapi salinan yang sudah diimpor orang lain tetap ada di HP mereka.`,
+            t('sharedEditor.deleteScheduleConfirmTitle'),
+            t('sharedEditor.deleteScheduleConfirmMessage', { name: schedule.name }),
             [
-              { text: 'Batal', style: 'cancel' },
+              { text: t('common.cancel'), style: 'cancel' },
               {
-                text: 'Ya, hapus',
+                text: t('schedule.yesDelete'),
                 style: 'destructive',
                 onPress: () => {
                   deleteSharedSchedule(schedule.id);
@@ -774,37 +795,39 @@ export default function SharedScheduleEditorScreen({
           )
         }>
         <Trash2 size={16} color={theme.danger} />
-        <Text style={[styles.deleteScheduleText, { color: theme.danger }]}>Hapus jadwal bersama ini</Text>
+        <Text style={[styles.deleteScheduleText, { color: theme.danger }]}>{t('sharedEditor.deleteSchedule')}</Text>
       </TouchableOpacity>
       <View style={{ height: 24 }} />
 
       {/* Detail tanggal: daftar agenda + tombol tambah */}
       <CenteredModal visible={dayDetail !== null} onClose={() => setDayDetail(null)}>
         <Text style={[styles.modalTitle, { color: theme.text }]}>
-          {dayDetail ? formatDateLong(dayDetail) : ''}
+          {dayDetail ? formatDateLong(dayDetail, language) : ''}
         </Text>
         {dayDetailAgendas.length === 0 ? (
           <Text style={[styles.modalSub, { color: theme.muted }]}>
-            Belum ada agenda di tanggal ini.
+            {t('schedule.noEventsOnDate')}
           </Text>
         ) : (
-          dayDetailAgendas.map((a) => (
+          dayDetailAgendas.map((a) => {
+            const pastel = theme.pastel[categoryTone(a.category, state.customCategories)];
+            return (
             <TouchableOpacity
               key={a.id}
               onPress={() => {
                 setDayDetail(null);
-                openEditAgenda(a);
+                openEditAgenda(a, dayDetail);
               }}
-              accessibilityLabel={`Ubah agenda ${a.title}`}
+              accessibilityLabel={t('schedule.editEventLabel', { title: a.title })}
               activeOpacity={0.85}>
-              <View style={[styles.dayAgendaRow, { borderColor: theme.border }]}>
+              <View style={[styles.dayAgendaRow, { backgroundColor: pastel.bg }]}>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.agendaTitle, { color: theme.text }]}>{a.title}</Text>
-                  <Text style={[styles.agendaMeta, { color: theme.muted }]}>
-                    {a.start}–{a.end} · {a.category}
+                  <Text style={[styles.agendaTitle, { color: pastel.text }]}>{a.title}</Text>
+                  <Text style={[styles.agendaMeta, { color: pastel.text }]}>
+                    {a.start}–{a.end} · {categoryLabel(language, a.category)}
                   </Text>
                   {a.note ? (
-                    <Text style={[styles.agendaNote, { color: theme.muted }]} numberOfLines={2}>
+                    <Text style={[styles.agendaNote, { color: pastel.text }]} numberOfLines={2}>
                       {a.note}
                     </Text>
                   ) : null}
@@ -814,17 +837,18 @@ export default function SharedScheduleEditorScreen({
                     setDayDetail(null);
                     setDeleteAgendaTarget(a);
                   }}
-                  accessibilityLabel="Hapus agenda">
+                  accessibilityLabel={t('schedule.deleteEvent')}>
                   <Trash2 size={18} color={theme.danger} />
                 </TouchableOpacity>
               </View>
             </TouchableOpacity>
-          ))
+            );
+          })
         )}
         <View style={{ marginTop: 14 }}>
           <PrimaryButton
-            label="Tambah agenda"
-            icon={<Plus size={18} color="#fff" />}
+            label={t('schedule.addEvent')}
+            icon={<Plus size={18} color={theme.onAccent} />}
             onPress={() => {
               if (dayDetail) {
                 const keep = dayDetail;
@@ -839,16 +863,19 @@ export default function SharedScheduleEditorScreen({
       {/* Konfirmasi hapus agenda */}
       <CenteredModal visible={deleteAgendaTarget !== null} onClose={() => setDeleteAgendaTarget(null)}>
         <Text style={[styles.modalTitle, { color: theme.text, textAlign: 'center' }]}>
-          Hapus agenda ini?
+          {t('schedule.deleteEventConfirmTitle')}
         </Text>
         <Text style={[styles.modalSub, { color: theme.muted, textAlign: 'center' }]}>
           {deleteAgendaTarget ? `"${deleteAgendaTarget.title}"` : ''}
+          {deleteAgendaTarget && !deleteAgendaTarget.date
+            ? `\n\n${t('schedule.deleteRecurringNote')}`
+            : ''}
         </Text>
         <View style={styles.confirmRow}>
           <TouchableOpacity
             style={[styles.confirmButton, { backgroundColor: theme.chipBg }]}
             onPress={() => setDeleteAgendaTarget(null)}>
-            <Text style={[styles.confirmText, { color: theme.text }]}>Tidak</Text>
+            <Text style={[styles.confirmText, { color: theme.text }]}>{t('common.no')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.confirmButton, { backgroundColor: theme.danger }]}
@@ -856,7 +883,7 @@ export default function SharedScheduleEditorScreen({
               if (deleteAgendaTarget) deleteSharedAgenda(schedule.id, deleteAgendaTarget.id);
               setDeleteAgendaTarget(null);
             }}>
-            <Text style={[styles.confirmText, { color: '#fff' }]}>Ya, hapus</Text>
+            <Text style={[styles.confirmText, { color: textOnColor(theme.danger) }]}>{t('schedule.yesDelete')}</Text>
           </TouchableOpacity>
         </View>
       </CenteredModal>
@@ -865,30 +892,30 @@ export default function SharedScheduleEditorScreen({
       <CenteredModal visible={agendaModal !== null} onClose={() => setAgendaModal(null)}>
         <Text style={[styles.modalTitle, { color: theme.text }]}>
           {agendaModal?.editId
-            ? 'Ubah agenda'
-            : `Tambah agenda — ${
-                agendaModal?.dateKey
-                  ? formatDateLong(agendaModal.dateKey)
-                  : dayNameLong(agendaModal?.day ?? selectedDay)
-              }`}
+            ? t('schedule.editEvent')
+            : t('schedule.addEventOn', {
+                when: agendaModal?.dateKey
+                  ? formatDateLong(agendaModal.dateKey, language)
+                  : dayNameLong(agendaModal?.day ?? selectedDay, language),
+              })}
         </Text>
         <TextInput
           style={[styles.input, inputStyle]}
-          placeholder="Judul agenda, contoh: Rapat Proyek"
+          placeholder={t('schedule.eventTitlePlaceholder')}
           placeholderTextColor={theme.muted}
           value={title}
           onChangeText={setTitle}
         />
         <TextInput
           style={[styles.input, inputStyle]}
-          placeholder="Lokasi (opsional), contoh: Lab Komputer 2"
+          placeholder={t('schedule.locationPlaceholder')}
           placeholderTextColor={theme.muted}
           value={location}
           onChangeText={setLocation}
         />
         <TextInput
           style={[styles.input, inputStyle, styles.noteInput]}
-          placeholder="Pesan (opsional), contoh: Bawa laptop dan charger"
+          placeholder={t('schedule.messagePlaceholder')}
           placeholderTextColor={theme.muted}
           value={note}
           onChangeText={setNote}
@@ -897,56 +924,38 @@ export default function SharedScheduleEditorScreen({
         />
         <View style={styles.timeRow}>
           <View style={{ flex: 1 }}>
-            <TimeField label="Jam mulai" value={start} onChange={onStartChange} />
+            <TimeField label={t('schedule.startTime')} value={start} onChange={onStartChange} />
           </View>
           <View style={{ flex: 1 }}>
-            <TimeField label="Jam selesai" value={end} onChange={setEnd} />
+            <TimeField label={t('schedule.endTime')} value={end} onChange={setEnd} />
           </View>
         </View>
         <View style={[styles.applyRow, { borderColor: theme.border }]}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.applyLabel, { color: theme.text }]}>
-              Terapkan ke semua {dayNameLong(agendaModal?.day ?? selectedDay)} yang sama
+              {t('schedule.applyToAllSameDay', { day: dayNameLong(agendaModal?.day ?? selectedDay, language) })}
             </Text>
             <Text style={[styles.applySub, { color: theme.muted }]}>
-              {applyToAll
-                ? 'Agenda berulang tiap minggu di hari ini.'
-                : 'Hanya di satu tanggal ini saja.'}
+              {applyToAll ? t('schedule.applyWeekly') : t('schedule.applyOnce')}
             </Text>
           </View>
           <Switch
+            accessibilityLabel={t('schedule.applyToAllSameDay', {
+              day: dayNameLong(agendaModal?.day ?? selectedDay, language),
+            })}
             value={applyToAll}
             onValueChange={setApplyToAll}
-            trackColor={{ false: theme.border, true: BLUE }}
+            trackColor={{ false: theme.border, true: theme.accentSolid }}
           />
         </View>
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Kategori</Text>
-        <View style={styles.chipRow}>
-          {CATEGORIES.map((c) => (
-            <TouchableOpacity
-              key={c}
-              style={[styles.catButton, { backgroundColor: category === c ? categoryColor(c, isDark) : theme.chipBg }]}
-              onPress={() => setCategory(c)}>
-              <Text style={[styles.catButtonText, { color: category === c ? categoryOnColor(c, isDark) : theme.text }]}>{c}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Pengingat notifikasi</Text>
-        <View style={styles.chipRow}>
-          {AGENDA_REMINDER_OPTIONS.map((o) => (
-            <TouchableOpacity
-              key={o.value}
-              style={[styles.catButton, { backgroundColor: reminder === o.value ? BLUE : theme.chipBg }]}
-              onPress={() => setReminder(o.value)}>
-              <Text style={[styles.catButtonText, { color: reminder === o.value ? '#FFFFFF' : theme.text }]}>
-                {o.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
+        <Text style={[styles.formLabel, { color: theme.muted }]}>{t('schedule.category')}</Text>
+        {/* Chip kategori bawaan + kustom + tombol buat kategori (v2.1.8). */}
+        <View style={{ marginBottom: 16 }}>
+          <CategoryPicker value={category} onChange={setCategory} />
         </View>
         <View style={{ marginTop: 12 }}>
           <PrimaryButton
-            label={agendaModal?.editId ? 'Perbarui agenda' : 'Simpan agenda'}
+            label={agendaModal?.editId ? t('schedule.updateEvent') : t('schedule.saveEvent')}
             onPress={submitAgenda}
           />
         </View>
@@ -958,31 +967,31 @@ export default function SharedScheduleEditorScreen({
               setAgendaModal(null);
               if (target) setDeleteAgendaTarget(target);
             }}
-            accessibilityLabel="Hapus agenda">
+            accessibilityLabel={t('schedule.deleteEvent')}>
             <Trash2 size={16} color={theme.danger} />
-            <Text style={[styles.deleteAgendaText, { color: theme.danger }]}>Hapus agenda</Text>
+            <Text style={[styles.deleteAgendaText, { color: theme.danger }]}>{t('schedule.deleteEvent')}</Text>
           </TouchableOpacity>
         ) : null}
       </CenteredModal>
 
       {/* Pop-up tambah tugas */}
       <CenteredModal visible={taskAddOpen} onClose={() => setTaskAddOpen(false)}>
-        <Text style={[styles.modalTitle, { color: theme.text }]}>Tambah tugas</Text>
+        <Text style={[styles.modalTitle, { color: theme.text }]}>{t('sharedEditor.addTask')}</Text>
         <TextInput
           style={[styles.input, inputStyle]}
-          placeholder="Judul tugas, contoh: Proposal klien"
+          placeholder={t('sharedEditor.taskTitlePlaceholder')}
           placeholderTextColor={theme.muted}
           value={taskTitle}
           onChangeText={setTaskTitle}
         />
         <TextInput
           style={[styles.input, inputStyle]}
-          placeholder="Proyek (opsional)"
+          placeholder={t('sharedEditor.projectPlaceholder')}
           placeholderTextColor={theme.muted}
           value={taskProject}
           onChangeText={setTaskProject}
         />
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Sub-tugas</Text>
+        <Text style={[styles.formLabel, { color: theme.muted }]}>{t('sharedEditor.subtasks')}</Text>
         {taskSubtasks.map((s, i) => (
           <View key={`${i}-${s}`} style={styles.subtaskChip}>
             <Text style={[styles.subtaskChipText, { color: theme.text }]}>{s}</Text>
@@ -994,7 +1003,7 @@ export default function SharedScheduleEditorScreen({
         <View style={styles.subtaskAdd}>
           <TextInput
             style={[styles.input, styles.subtaskInput, inputStyle]}
-            placeholder="+ Tambah sub-tugas"
+            placeholder={t('sharedEditor.addSubtaskPlaceholder')}
             placeholderTextColor={theme.muted}
             value={taskSubtaskInput}
             onChangeText={setTaskSubtaskInput}
@@ -1006,45 +1015,39 @@ export default function SharedScheduleEditorScreen({
             }}
           />
           <TouchableOpacity
-            style={styles.subtaskButton}
+            style={[styles.subtaskButton, { backgroundColor: theme.accentSolid }]}
             onPress={() => {
               const label = taskSubtaskInput.trim();
               if (!label) return;
               setTaskSubtasks([...taskSubtasks, label]);
               setTaskSubtaskInput('');
             }}>
-            <Text style={styles.subtaskButtonText}>Tambah</Text>
+            <Text style={[styles.subtaskButtonText, { color: theme.onAccent }]}>{t('common.add')}</Text>
           </TouchableOpacity>
         </View>
 
-        <DateField label="Hari / tanggal deadline" value={taskDeadline} onChange={setTaskDeadline} />
-        <TimeField label="Jam deadline" value={taskTime} onChange={setTaskTime} />
+        <DateField label={t('sharedEditor.deadlineDate')} value={taskDeadline} onChange={setTaskDeadline} />
+        <TimeField label={t('sharedEditor.deadlineTime')} value={taskTime} onChange={setTaskTime} />
 
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Prioritas</Text>
+        <Text style={[styles.formLabel, { color: theme.muted }]}>{t('schedule.colPriority')}</Text>
         <View style={styles.chipRow}>
           {PRIORITIES.map((p) => (
             <TouchableOpacity
               key={p}
-              style={[styles.miniButton, { backgroundColor: taskPriority === p ? BLUE : theme.chipBg }]}
+              style={[styles.miniButton, { backgroundColor: taskPriority === p ? theme.accentSolid : theme.chipBg }]}
               onPress={() => setTaskPriority(p)}>
-              <Text style={[styles.miniText, { color: taskPriority === p ? '#fff' : theme.text }]}>
-                {p === 'tinggi' ? 'Prioritas tinggi' : p === 'sedang' ? 'Sedang' : 'Rendah'}
+              <Text style={[styles.miniText, { color: taskPriority === p ? theme.onAccent : theme.text }]}>
+                {p === 'tinggi' ? t('sharedEditor.priorityHigh') : priorityLabel(language, p)}
               </Text>
             </TouchableOpacity>
           ))}
         </View>
-        <Text style={[styles.formLabel, { color: theme.muted }]}>Kategori</Text>
-        <View style={styles.chipRow}>
-          {CATEGORIES.map((c) => (
-            <TouchableOpacity
-              key={c}
-              style={[styles.miniButton, { backgroundColor: taskCategory === c ? BLUE : theme.chipBg }]}
-              onPress={() => setTaskCategory(c)}>
-              <Text style={[styles.miniText, { color: taskCategory === c ? '#fff' : theme.text }]}>{c}</Text>
-            </TouchableOpacity>
-          ))}
+        <Text style={[styles.formLabel, { color: theme.muted }]}>{t('schedule.category')}</Text>
+        {/* Chip kategori bawaan + kustom + tombol buat kategori (v2.1.8). */}
+        <View style={{ marginBottom: 16 }}>
+          <CategoryPicker value={taskCategory} onChange={setTaskCategory} />
         </View>
-        <PrimaryButton label="Simpan tugas" onPress={submitTask} />
+        <PrimaryButton label={t('sharedEditor.saveTask')} onPress={submitTask} />
       </CenteredModal>
 
       {/* Pop-up tabel jadwal bersama */}
@@ -1053,17 +1056,15 @@ export default function SharedScheduleEditorScreen({
           agenda={agenda}
           tasks={tasks}
           title={schedule.name}
-          subtitle={`Agenda & tugas di jadwal "${schedule.name}"`}
+          subtitle={t('sharedEditor.tableSubtitle', { name: schedule.name })}
         />
       </CenteredModal>
 
       {/* Pop-up bagikan jadwal */}
       <CenteredModal visible={shareOpen} onClose={() => setShareOpen(false)}>
-        <Text style={[styles.modalTitle, { color: theme.text }]}>Bagikan jadwal</Text>
+        <Text style={[styles.modalTitle, { color: theme.text }]}>{t('sharedEditor.shareSchedule')}</Text>
         <Text style={[styles.modalSub, { color: theme.muted }]}>
-          Siapa pun yang membuka tautan ini mendapat salinan jadwal
-          &quot;{schedule.name}&quot;. Perubahan setelah tautan dibuat tidak
-          otomatis terkirim — bagikan lagi tautan baru bila jadwal berubah.
+          {t('sharedEditor.shareSubtitle', { name: schedule.name })}
         </Text>
         <TextInput
           style={[styles.linkInput, inputStyle]}
@@ -1074,13 +1075,13 @@ export default function SharedScheduleEditorScreen({
         />
         <View style={{ marginTop: 4 }}>
           <PrimaryButton
-            label="Bagikan link"
-            icon={<Share2 size={18} color="#fff" />}
+            label={t('sharedEditor.shareLink')}
+            icon={<Share2 size={18} color={theme.onAccent} />}
             onPress={async () => {
               try {
                 await Share.share({ message: shareLink });
               } catch {
-                Alert.alert('Gagal membagikan', 'Tautan tidak bisa dibagikan. Coba salin tautannya.');
+                Alert.alert(t('schedule.shareFailedTitle'), t('sharedEditor.shareLinkFailedMessage'));
               }
             }}
           />
@@ -1091,12 +1092,12 @@ export default function SharedScheduleEditorScreen({
             onPress={async () => {
               try {
                 await Clipboard.setStringAsync(shareLink);
-                Alert.alert('Tautan disalin', 'Tautan jadwal sudah disalin. Tempel di chat untuk membagikannya.');
+                Alert.alert(t('sharedEditor.linkCopiedTitle'), t('sharedEditor.linkCopiedMessage'));
               } catch {
-                Alert.alert('Gagal menyalin', 'Tautan tidak bisa disalin. Coba lagi.');
+                Alert.alert(t('sharedEditor.copyFailedTitle'), t('sharedEditor.copyFailedMessage'));
               }
             }}>
-            <Text style={[styles.copyButtonText, { color: theme.text }]}>Salin link</Text>
+            <Text style={[styles.copyButtonText, { color: theme.text }]}>{t('sharedEditor.copyLink')}</Text>
           </TouchableOpacity>
         </View>
       </CenteredModal>
@@ -1108,7 +1109,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 16 },
   nameRow: { alignItems: 'center', flexDirection: 'row', gap: 10, marginTop: 4 },
   nameInput: {
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     flex: 1,
     fontFamily: FONT.bold,
@@ -1118,7 +1119,7 @@ const styles = StyleSheet.create({
   },
   shareButton: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 16,
     height: 48,
     justifyContent: 'center',
     width: 48,
@@ -1134,19 +1135,19 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   tableButtonText: { fontSize: 13, fontFamily: FONT.bold },
-  dayRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  dayRow: { flexDirection: 'row', gap: 6 },
   dayButton: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
+    flex: 1,
     paddingVertical: 10,
-    width: 44,
   },
   dayButtonText: { fontFamily: FONT.bold },
-  dayTitle: { fontSize: 18, fontFamily: FONT.bold, marginTop: 16 },
-  agendaCard: { marginTop: 10, padding: 14 },
+  dayTitle: { fontSize: 19, fontFamily: FONT.extraBold, letterSpacing: -0.3, marginTop: 16 },
+  agendaCard: { marginTop: 10, padding: 16 },
   agendaRow: { alignItems: 'flex-start', flexDirection: 'row', gap: 10 },
-  agendaTitle: { fontSize: 15, fontFamily: FONT.bold },
+  agendaTitle: { fontSize: 15, fontFamily: FONT.extraBold },
   agendaMeta: { fontFamily: FONT.regular, fontSize: 12, marginVertical: 6 },
   agendaNote: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 18, marginBottom: 6 },
   noteInput: { minHeight: 56, textAlignVertical: 'top' },
@@ -1160,7 +1161,7 @@ const styles = StyleSheet.create({
   },
   calNav: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
   navButton: { alignItems: 'center', borderRadius: 999, height: 36, justifyContent: 'center', width: 36 },
-  calTitle: { fontSize: 16, fontFamily: FONT.bold, textAlign: 'center' },
+  calTitle: { fontSize: 17, fontFamily: FONT.extraBold, textAlign: 'center' },
   monthGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   calHead: {
     fontSize: 12,
@@ -1188,25 +1189,27 @@ const styles = StyleSheet.create({
   calDots: { flexDirection: 'row', gap: 3, height: 8, marginTop: 2 },
   calDot: { borderRadius: 3, height: 6, width: 6 },
   calLegend: { fontFamily: FONT.regular, fontSize: 11, lineHeight: 16, marginTop: 12 },
-  modalTitle: { fontSize: 17, fontFamily: FONT.bold, marginBottom: 12 },
+  modalTitle: { fontSize: 18, fontFamily: FONT.extraBold, letterSpacing: -0.3, marginBottom: 12 },
   modalSub: { fontFamily: FONT.regular, fontSize: 13, marginBottom: 12 },
   dayAgendaRow: {
     alignItems: 'center',
-    borderBottomWidth: 1,
+    borderRadius: 18,
     flexDirection: 'row',
     gap: 10,
-    paddingVertical: 10,
+    marginBottom: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
   confirmRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
   confirmButton: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 16,
     flex: 1,
     paddingVertical: 13,
   },
   confirmText: { fontFamily: FONT.bold, fontSize: 15 },
   input: {
-    borderRadius: 10,
+    borderRadius: 16,
     borderWidth: 1,
     marginBottom: 10,
     paddingHorizontal: 12,
@@ -1215,7 +1218,7 @@ const styles = StyleSheet.create({
   timeRow: { flexDirection: 'row', gap: 10 },
   applyRow: {
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     flexDirection: 'row',
     gap: 10,
@@ -1248,9 +1251,9 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   deleteAgendaText: { fontSize: 13, fontFamily: FONT.bold },
-  taskCard: { marginTop: 12, padding: 14 },
+  taskCard: { marginTop: 12, padding: 16 },
   taskRow: { alignItems: 'flex-start', flexDirection: 'row' },
-  taskTitle: { fontSize: 15, fontFamily: FONT.bold },
+  taskTitle: { fontSize: 15, fontFamily: FONT.extraBold },
   taskMeta: { fontFamily: FONT.regular, fontSize: 12, marginTop: 2 },
   badgeRow: { flexDirection: 'row', gap: 8, marginTop: 8 },
   editButton: { alignItems: 'center', flexDirection: 'row', gap: 3, paddingHorizontal: 4 },
@@ -1262,12 +1265,11 @@ const styles = StyleSheet.create({
   subtaskAdd: { alignItems: 'center', flexDirection: 'row', gap: 8, marginTop: 10 },
   subtaskInput: { flex: 1, marginBottom: 0 },
   subtaskButton: {
-    backgroundColor: BLUE,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
-  subtaskButtonText: { color: '#fff', fontFamily: FONT.bold },
+  subtaskButtonText: { fontFamily: FONT.bold },
   subtaskChip: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -1288,7 +1290,7 @@ const styles = StyleSheet.create({
   },
   deleteScheduleText: { fontSize: 13, fontFamily: FONT.bold },
   linkInput: {
-    borderRadius: 10,
+    borderRadius: 16,
     borderWidth: 1,
     fontFamily: FONT.regular,
     fontSize: 12,
@@ -1301,7 +1303,7 @@ const styles = StyleSheet.create({
   },
   copyButton: {
     alignItems: 'center',
-    borderRadius: 14,
+    borderRadius: 18,
     paddingVertical: 13,
   },
   copyButtonText: { fontSize: 15, fontFamily: FONT.bold },
