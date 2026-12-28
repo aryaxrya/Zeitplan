@@ -835,6 +835,9 @@ export default function ScheduleScreen({
           snapToAlignment="center"
           disableIntervalMomentum
           initialScrollIndex={6}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          windowSize={5}
           getItemLayout={(_data, index) => ({
             length: MONTH_WIDTH,
             offset: MONTH_WIDTH * index,
